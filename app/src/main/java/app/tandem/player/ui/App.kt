@@ -1,28 +1,31 @@
 package app.tandem.player.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,19 +45,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.tandem.player.addons.AddonStream
 import app.tandem.player.addons.Episode
 import app.tandem.player.addons.Meta
 import app.tandem.player.addons.Subtitle
 import app.tandem.player.iptv.Channel
+import kotlin.math.roundToInt
 
 enum class Tab(val label: String, val icon: ImageVector, val accent: Color) {
     HOME("Home", Icons.Filled.Home, Color.White),
@@ -85,7 +100,11 @@ sealed class Screen(val key: String) {
         /** Changes in place when the next episode starts while the app is in the background. */
         var request by mutableStateOf(request)
     }
-    class LivePlayer(val channels: List<Channel>, val start: Int) : Screen("live")
+    class LivePlayer(channels: List<Channel>, start: Int) : Screen("live") {
+        /** The channels that up and down move through, and the one that's on. */
+        var channels by mutableStateOf(channels)
+        var index by mutableIntStateOf(start.coerceIn(channels.indices))
+    }
     /** Adds a playlist, or edits the one with this id. */
     class IptvLogin(val id: String?) : Screen("iptv/$id")
     class Groups(val playlistId: String) : Screen("groups/$playlistId")
@@ -115,10 +134,18 @@ class Nav {
     /** Whether the app is in its picture-in-picture window. */
     var inPip by mutableStateOf(false)
 
+    var isTv = false
+    /** TV: whether the tabs at the side are on screen. They slide away once focus moves past them. */
+    var railOpen by mutableStateOf(true)
+    /** TV: counts the tabs picked, each of which moves focus into what it shows. */
+    var picked by mutableIntStateOf(0)
+
     /** Leaves a player with Back, shrinking it to the corner if [dock]. */
     fun exitPlayer(dock: Boolean) {
         val s = stack.lastOrNull()
-        if (dock && (s is Screen.Vod || s is Screen.LivePlayer)) mini = s
+        // On a TV, a live channel carries on unheard from view while the guide is browsed.
+        val listen = isTv && s is Screen.LivePlayer && tab == Tab.LIVE && stack.size == 1
+        if (listen || dock && (s is Screen.Vod || s is Screen.LivePlayer)) mini = s
         if (s is Screen.Vod) leavePlayer() else back()
     }
 
@@ -129,6 +156,15 @@ class Nav {
     }
 
     fun open(s: Screen) {
+        // The channel still playing behind the guide changes to the one picked, without a second connection.
+        val playing = mini
+        if (isTv && s is Screen.LivePlayer && playing is Screen.LivePlayer) {
+            playing.channels = s.channels
+            playing.index = s.index
+            mini = null
+            stack += playing
+            return
+        }
         // Only one thing plays at a time.
         if (s is Screen.Vod || s is Screen.LivePlayer) mini = null
         focus.remove(s.key)
@@ -193,12 +229,14 @@ class Nav {
     fun select(t: Tab) {
         returning = false
         tab = t
+        if (isTv && t != Tab.LIVE) mini = null
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
+    nav.isTv = isTv
     val mode = UiMode(isTv, isTv || LocalConfiguration.current.screenWidthDp >= 720)
     val holder = rememberSaveableStateHolder()
     val top = nav.stack.lastOrNull()
@@ -246,6 +284,7 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
             when {
                 playerOnTop != null -> Unit
                 top != null -> Box(Modifier.safeDrawingPadding().tvMargin(isTv)) { content() }
+                isTv -> TvTabs(nav, content)
                 mode.wide -> Row(Modifier.safeDrawingPadding().tvMargin(isTv)) {
                     Rail(nav)
                     Box(Modifier.weight(1f).fillMaxHeight()) { content() }
@@ -267,16 +306,18 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                 }
             }
             (playerOnTop ?: nav.mini)?.let { PlayerLayer(nav, it, docked = playerOnTop == null) }
+            ScreenExtras(inMenus = playerOnTop == null)
         }
     }
 }
 
 @Composable
-private fun Rail(nav: Nav) =
+private fun Rail(nav: Nav, requesters: Map<Tab, FocusRequester> = emptyMap()) =
     Column(Modifier.width(92.dp).fillMaxHeight().padding(end = 8.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
         Tab.entries.forEach { t ->
             val on = nav.tab == t
-            FocusCard({ nav.select(t) }, Modifier.fillMaxWidth(), color = if (on) Panel else Color.Transparent, grow = false) {
+            val own = requesters[t]?.let { Modifier.focusRequester(it) } ?: Modifier
+            FocusCard({ nav.select(t); if (nav.isTv) nav.picked++ }, own.fillMaxWidth(), color = if (on) Panel else Color.Transparent, grow = false) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
                     Icon(t.icon, null, Modifier.size(24.dp), if (on) t.accent else Muted)
                     Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = if (on) Color.White else Muted)
@@ -284,6 +325,51 @@ private fun Rail(nav: Nav) =
             }
         }
     }
+
+/** A TV's tabs sit at the side only while they have focus, which leaves the width to what they show. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun TvTabs(nav: Nav, content: @Composable () -> Unit) {
+    val inside = remember { FocusRequester() }
+    val tabs = remember { Tab.entries.associateWith { FocusRequester() } }
+    val out by animateFloatAsState(if (nav.railOpen) 1f else 0f, label = "rail")
+    var seen by remember { mutableIntStateOf(nav.picked) }
+    LaunchedEffect(nav.picked) {
+        if (nav.picked == seen) return@LaunchedEffect
+        seen = nav.picked
+        // What was picked may take a moment to have something to focus.
+        repeat(30) {
+            withFrameNanos { }
+            if (!nav.railOpen) return@LaunchedEffect
+            runCatching { inside.requestFocus() }
+        }
+    }
+    // Where the remote starts, while the tabs are showing.
+    LaunchedEffect(Unit) {
+        if (!nav.railOpen) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { tabs.getValue(nav.tab).requestFocus() }
+    }
+    // Back goes to the tabs first, and from there to Home or out of the app.
+    BackHandler(!nav.railOpen) { runCatching { tabs.getValue(nav.tab).requestFocus() } }
+    Box(Modifier.safeDrawingPadding().tvMargin(true).fillMaxSize()) {
+        // Slid across rather than squeezed, so nothing is laid out again as the tabs come and go.
+        Box(
+            Modifier.fillMaxSize().offset { IntOffset((92.dp.toPx() * out).roundToInt(), 0) }
+                .focusRequester(inside).onFocusChanged { if (it.hasFocus) nav.railOpen = false }.focusGroup(),
+        ) { content() }
+        // Hidden just off the left edge, where pressing Left still finds it.
+        Box(
+            Modifier.width(92.dp).fillMaxHeight().offset { IntOffset((92.dp.toPx() * (out - 1)).roundToInt(), 0) }.alpha(out)
+                .onFocusChanged { if (it.hasFocus) nav.railOpen = true }
+                .focusProperties {
+                    enter = { tabs.getValue(nav.tab) }
+                    // Up and Down stay among the tabs.
+                    exit = { if (it == FocusDirection.Up || it == FocusDirection.Down) FocusRequester.Cancel else FocusRequester.Default }
+                }.focusGroup(),
+        ) { Rail(nav, tabs) }
+    }
+}
 
 // TVs can crop the picture's edges, so keep content clear of them.
 private fun Modifier.tvMargin(isTv: Boolean) = if (isTv) padding(horizontal = 32.dp, vertical = 18.dp) else this

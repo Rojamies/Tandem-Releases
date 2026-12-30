@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,11 +55,11 @@ import app.tandem.player.addons.Catalog
 import app.tandem.player.addons.Episode
 import app.tandem.player.addons.Meta
 import app.tandem.player.addons.MetaPreview
+import app.tandem.player.data.SavedTitle
 import app.tandem.player.data.WatchState
+import app.tandem.player.data.friendly
 import app.tandem.player.data.watch
 import app.tandem.player.data.watchState
-import app.tandem.player.data.SavedTitle
-import app.tandem.player.data.friendly
 import app.tandem.player.graph
 import app.tandem.player.iptv.channel
 import coil.compose.AsyncImage
@@ -104,6 +105,13 @@ fun Addon.rowTitle(c: Catalog) = when {
     else -> "Popular shows"
 }
 
+/** The chosen poster size, which only a TV offers. */
+@Composable
+fun posterScale(): Float {
+    val size = graph.store.state.collectAsState().value.posterSize
+    return if (LocalUiMode.current.isTv) size.scale else 1f
+}
+
 @Composable
 fun HomeScreen(nav: Nav) {
     val state by graph.store.state.collectAsState()
@@ -128,14 +136,19 @@ fun HomeScreen(nav: Nav) {
     }
     // A partly watched video shows as it is; a finished episode makes way for the one after it.
     val watching = candidates.mapNotNull { p -> if (p.finished) nav.nextUp[p.key]?.let { p to it } else p to null }.take(20)
-    val recent = remember(state.recent, lives) { state.recent.mapNotNull(lives::channel) }
+    val recent = remember(state.recent, lives) { state.recent.mapNotNull(lives::channel).take(5) }
     val actions = rememberActions()
     val rows = remember(addons, state.offHome) {
         addons.flatMap { a -> a.shownOnHome(state.offHome).map { HomeRow(a, it) } }
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        item("update") { UpdateBanner() }
+        item("update") {
+            Column {
+                Spacer(Modifier.height(1.dp))
+                UpdateBanner()
+            }
+        }
         val needsAddon = state.addons.all { it == AddonRepository.CINEMETA }
         if (state.playlists.isEmpty() || needsAddon) item("setup") {
             Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
@@ -157,7 +170,7 @@ fun HomeScreen(nav: Nav) {
                     val episodeId = next?.id ?: p.key.takeIf { p.type != "movie" }
                     PosterCard(
                         p.title, if (next != null) "Next: $subtitle" else subtitle, p.poster, "watch:${p.metaId.ifEmpty { p.key }}",
-                        { actions.run("Getting your stream…") { resume(nav, p, episodeId) } }, Modifier.width(130.dp), watch.resume?.fraction, onLongClick = { menu = true },
+                        { actions.run("Getting your stream…") { resume(nav, p, episodeId) } }, Modifier.width(130.dp * posterScale()), watch.resume?.fraction, onLongClick = { menu = true },
                     )
                     val choices = listOf(
                         // Without the last stream, the list comes up.
@@ -193,11 +206,11 @@ private fun CatalogRow(nav: Nav, row: HomeRow) {
     TitleRow(row.title) {
         if (pages.items.isEmpty()) item {
             // As tall as the posters that replace it, so the rows below don't jump.
-            Box(Modifier.height(245.dp).padding(end = 16.dp), Alignment.CenterStart) { Text(pages.error ?: "Loading…", color = Muted) }
+            Box(Modifier.height(245.dp * posterScale()).padding(end = 16.dp), Alignment.CenterStart) { Text(pages.error ?: "Loading…", color = Muted) }
         }
         itemsIndexed(pages.items, key = { _, m -> m.type + m.id }) { i, m ->
             if (i >= pages.items.size - 5) LaunchedEffect(pages.items.size) { more() }
-            TitlePoster(m.id, m.type, m.name, m.year, m.poster, "${row.key}:${m.id}", { nav.open(Screen.Details(m.type, m.id)) }, Modifier.width(130.dp))
+            TitlePoster(m.id, m.type, m.name, m.year, m.poster, "${row.key}:${m.id}", { nav.open(Screen.Details(m.type, m.id)) }, Modifier.width(130.dp * posterScale()))
         }
     }
 }
@@ -259,7 +272,7 @@ fun BrowseScreen(nav: Nav) {
     LaunchedEffect(pageKey) { if (pages.items.isEmpty()) loadMore() }
 
     LazyVerticalGrid(
-        GridCells.Adaptive(if (LocalUiMode.current.wide) 124.dp else 104.dp), Modifier.fillMaxSize().swipeTabs(listOf("movie", "series"), type) { type = it },
+        GridCells.Adaptive(if (LocalUiMode.current.wide) 124.dp * posterScale() else 104.dp), Modifier.fillMaxSize().swipeTabs(listOf("movie", "series"), type) { type = it },
         contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {

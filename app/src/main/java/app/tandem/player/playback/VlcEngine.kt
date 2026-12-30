@@ -18,12 +18,18 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
-import kotlin.concurrent.thread
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
 
 /** Plays with VLC, which brings its own decoders for formats the device's chip handles badly or not at all. */
-class VlcEngine(private val context: Context) : Engine() {
-    private val vlc = LibVLC(context, arrayListOf("--network-caching=3000", "--http-reconnect", "--avcodec-skiploopfilter=0"))
+class VlcEngine(private val context: Context, private val live: Boolean = false) : Engine() {
+    // Less is held back on live TV, so that changing channel is quicker.
+    private val vlc = LibVLC(context, arrayListOf("--network-caching=${if (live) 1500 else 3000}", "--http-reconnect", "--avcodec-skiploopfilter=0"))
     private val player = MediaPlayer(vlc)
+    /** Stopping and releasing wait for the network, so they happen here, one at a time. */
+    private val closer = Executors.newSingleThreadExecutor()
+    @Volatile private var released = false
     private var source: Source? = null
     private var length = 0L
     private var chosen: String? = null
@@ -39,6 +45,10 @@ class VlcEngine(private val context: Context) : Engine() {
     }
 
     init {
+        // Surround sound is mixed down to stereo. VLC otherwise sends it on unchanged to anything on HDMI,
+        // and some TVs accept that and then play nothing.
+        player.setAudioDigitalOutputEnabled(false)
+        player.setAudioOutputDevice("stereo")
         ContextCompat.registerReceiver(context, unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
         player.setEventListener { e ->
             when (e.type) {
@@ -49,10 +59,17 @@ class VlcEngine(private val context: Context) : Engine() {
                     // A video that started with the screen off has nowhere to draw yet.
                     if (hidden) player.setVideoTrackEnabled(false)
                     readTracks()
+                    onReady?.invoke()
                 }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> playing = false
-                MediaPlayer.Event.EndReached -> { playing = false; buffering = false; ended = true }
-                MediaPlayer.Event.EncounteredError -> { playing = false; buffering = false; error = "VLC couldn't play this stream." }
+                MediaPlayer.Event.EndReached -> {
+                    playing = false; buffering = false; ended = true
+                    if (live) onFailed?.invoke(null)
+                }
+                MediaPlayer.Event.EncounteredError -> {
+                    playing = false; buffering = false; error = "VLC couldn't play this stream."
+                    onFailed?.invoke(error)
+                }
                 MediaPlayer.Event.LengthChanged -> length = e.lengthChanged
                 MediaPlayer.Event.Vout, MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> readTracks()
             }
@@ -64,7 +81,7 @@ class VlcEngine(private val context: Context) : Engine() {
 
     override fun load(source: Source, startMs: Long) {
         // A new video: its length isn't known yet, and the last one's subtitle choice doesn't apply.
-        if (this.source?.url != source.url) { length = 0; chosen = null; audioSettled = false }
+        if (this.source?.url != source.url) { length = 0; chosen = null; audioSettled = false; aspect = 0f }
         this.source = source
         error = null
         ended = false
@@ -85,10 +102,12 @@ class VlcEngine(private val context: Context) : Engine() {
         @Suppress("DEPRECATION")
         audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
         if (ended) source?.let { load(it, 0) } else player.play()
+        onWanted?.invoke(true)
     }
 
     override fun pause() {
         if (player.isPlaying) player.pause()
+        onWanted?.invoke(false)
     }
 
     override fun seekTo(ms: Long) {
@@ -164,12 +183,20 @@ class VlcEngine(private val context: Context) : Engine() {
         @Suppress("DEPRECATION")
         audioManager.abandonAudioFocus(focusListener)
         player.detachViews()
-        // Stopping waits for the network, which would freeze the screen.
-        thread {
+        released = true
+        onReady = null
+        onFailed = null
+        onWanted = null
+        closer.execute {
             player.stop()
             player.release()
             vlc.release()
         }
+        closer.shutdown()
+    }
+
+    override suspend fun stop() {
+        if (!released) withContext(closer.asCoroutineDispatcher()) { player.stop() }
     }
 
     @Composable

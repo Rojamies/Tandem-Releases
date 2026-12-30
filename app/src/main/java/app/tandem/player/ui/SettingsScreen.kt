@@ -43,9 +43,16 @@ import androidx.compose.ui.unit.dp
 import app.tandem.player.BuildConfig
 import app.tandem.player.addons.AddonClient
 import app.tandem.player.addons.AddonRepository
+import app.tandem.player.data.AppState
+import app.tandem.player.data.ClockFade
+import app.tandem.player.data.ClockPlace
+import app.tandem.player.data.ClockSize
 import app.tandem.player.data.IptvConfig
 import app.tandem.player.data.IptvPlaylist
 import app.tandem.player.data.IptvType
+import app.tandem.player.data.PosterSize
+import app.tandem.player.data.RemoteButton
+import app.tandem.player.data.TimeStyle
 import app.tandem.player.data.defaultName
 import app.tandem.player.graph
 import app.tandem.player.iptv.LiveState
@@ -67,6 +74,7 @@ enum class SettingsGroup(val label: String, val summary: String, val accent: Col
     LIVE("Live TV", "Services, channel groups and refreshing", Live),
     ON_DEMAND("Movies & TV", "Add-ons, rows on Home and next episode", OnDemand),
     PLAYBACK("Playback", "Video player, picture and audio language", OnDemand),
+    APPEARANCE("Appearance", "Time format", Color.White),
     DEVICES(
         if (BuildConfig.SELF_UPDATE) "Devices & updates" else "Devices",
         if (BuildConfig.SELF_UPDATE) "Pairing, syncing and app updates" else "Pairing and syncing",
@@ -80,7 +88,9 @@ fun SettingsScreen(nav: Nav) = SettingsColumn {
         FocusCard({ nav.open(Screen.SettingsPage(g)) }, Modifier.fillMaxWidth(), focusKey = "settings:${g.name}", grow = false) {
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(4.dp)) {
                 Text(g.label, color = g.accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                Text(g.summary, color = Muted)
+                // Most of how things look can only be changed on a TV.
+                val summary = if (g == SettingsGroup.APPEARANCE && LocalUiMode.current.isTv) "Clock, version number and poster size" else g.summary
+                Text(summary, color = Muted)
             }
         }
     }
@@ -167,6 +177,17 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                         Chip("Refresh anyway", !state.holdRefresh, Live) { graph.store.update { it.copy(holdRefresh = false) } }
                     }
                 }
+                if (LocalUiMode.current.isTv) Section("Remote buttons while watching", Live) {
+                    Hint("These only work while live TV fills the screen. A button can do one of the two.")
+                    Text("Last channel: swaps to the one you watched before")
+                    ButtonChoice("last", state.lastChannelButton) { b ->
+                        graph.store.update { it.copy(lastChannelButton = b, recentButton = if (it.recentButton == b) RemoteButton.OFF else it.recentButton) }
+                    }
+                    Text("Recent channels: a list along the bottom")
+                    ButtonChoice("recent", state.recentButton) { b ->
+                        graph.store.update { it.copy(recentButton = b, lastChannelButton = if (it.lastChannelButton == b) RemoteButton.OFF else it.lastChannelButton) }
+                    }
+                }
             }
             SettingsGroup.ON_DEMAND -> {
                 Section("Play the next episode automatically", OnDemand) {
@@ -223,8 +244,16 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                 }
             }
             SettingsGroup.PLAYBACK -> {
-                Section("Video player for movies & TV", OnDemand) {
+                Section("Video player for live TV", Live) {
+                    Hint("If a channel won't play with this one, the other is tried.")
+                    Hint("Surround sound is only possible with ExoPlayer. VLC plays everything in stereo.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EngineKind.entries.forEach { k -> Chip(k.label, state.liveEngine == k, Live) { graph.store.update { it.copy(liveEngine = k) } } }
+                    }
+                }
+                Section("Video player for movies & shows", OnDemand) {
                     Text("If the picture or sound isn't right, try the other one. You can also switch while watching.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Hint("Surround sound is only possible with ExoPlayer. VLC plays everything in stereo.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         EngineKind.entries.forEach { k -> Chip(k.label, state.engine == k, OnDemand) { graph.store.update { it.copy(engine = k) } } }
                     }
@@ -266,6 +295,7 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                     }
                 }
             }
+            SettingsGroup.APPEARANCE -> AppearanceSettings(state)
             SettingsGroup.DEVICES -> {
                 DevicesSection(nav)
                 if (BuildConfig.SELF_UPDATE) UpdatesSection()
@@ -280,6 +310,49 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
             confirmButton = { ActionButton("Remove", { removing = null; graph.store.removePlaylist(p.id) }) },
             dismissButton = { ActionButton("Keep", { removing = null }) },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Choices(row: String, all: List<T>, chosen: T, label: (T) -> String, accent: Color, onPick: (T) -> Unit) =
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        all.forEach { Chip(label(it), it == chosen, accent, focusKey = "$row:${label(it)}") { onPick(it) } }
+    }
+
+@Composable
+private fun ButtonChoice(row: String, chosen: RemoteButton, onPick: (RemoteButton) -> Unit) =
+    Choices(row, RemoteButton.entries, chosen, { it.label }, Live, onPick)
+
+@Composable
+private fun AppearanceSettings(state: AppState) {
+    fun set(change: (AppState) -> AppState) = graph.store.update(change)
+    val tv = LocalUiMode.current.isTv
+    if (tv) Section("Clock", Color.White) {
+        Hint("Stays on screen in the menus and while you watch.")
+        Choices("clock", listOf(true, false), state.showClock, { if (it) "Clock on" else "Clock off" }, OnDemand) { on -> set { it.copy(showClock = on) } }
+        if (state.showClock) {
+            Text("Size")
+            Choices("clock-size", ClockSize.entries, state.clockSize, { it.label }, OnDemand) { v -> set { it.copy(clockSize = v) } }
+            Text("Position")
+            Choices("clock-place", ClockPlace.entries, state.clockPlace, { it.label }, OnDemand) { v -> set { it.copy(clockPlace = v) } }
+            Text("Transparency")
+            Choices("clock-fade", ClockFade.entries, state.clockFade, { it.label }, OnDemand) { v -> set { it.copy(clockFade = v) } }
+        }
+    }
+    Section("Time format", Color.White) {
+        Hint("For programme times" + if (tv) " and the clock." else ".")
+        Choices("time", TimeStyle.entries, state.timeStyle, { it.label }, OnDemand) { v -> set { it.copy(timeStyle = v) } }
+    }
+    if (tv) {
+        Section("Poster size", Color.White) {
+            Hint("Movies and shows on Home, Movies & TV and Library.")
+            Choices("posters", PosterSize.entries, state.posterSize, { it.label }, OnDemand) { v -> set { it.copy(posterSize = v) } }
+        }
+        Section("Version number", Color.White) {
+            Hint("In small text at the bottom right of the menus.")
+            Choices("version", listOf(true, false), state.showVersion, { if (it) "Shown" else "Hidden" }, OnDemand) { v -> set { it.copy(showVersion = v) } }
+        }
     }
 }
 

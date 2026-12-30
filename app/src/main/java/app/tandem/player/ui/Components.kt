@@ -3,10 +3,11 @@ package app.tandem.player.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -153,12 +154,14 @@ fun FocusCard(
             screen.claim()
         }
     }
-    Box(
-        modifier
-            .scale(scale)
-            .clip(shape)
-            .background(if (focused) PanelHigh else color)
-            .border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
+    val look = Modifier
+        .scale(scale)
+        .clip(shape)
+        .background(if (focused) PanelHigh else color)
+        .border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
+    // The border and fill show focus on a TV.
+    val indication = if (tv) null else LocalIndication.current
+    val input = Modifier
             .focusRequester(requester)
             .onFocusChanged {
                 focused = it.isFocused
@@ -168,17 +171,18 @@ fun FocusCard(
                 }
             }
             .then(
-                if (onLongClick == null) Modifier.clickable(onClick = onClick)
+                if (onLongClick == null) Modifier.clickable(null, indication, onClick = onClick)
                 else Modifier
                     .onPreviewKeyEvent { e ->
                         if (e.key != Key.Menu) return@onPreviewKeyEvent false
                         if (e.type == KeyEventType.KeyUp) onLongClick()
                         true
                     }
-                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-            ),
-        content = content,
-    )
+                    .combinedClickable(null, indication, onClick = onClick, onLongClick = onLongClick),
+            )
+    // On a TV the card grows inside the part that takes focus. Otherwise lists scroll to follow the growing
+    // edge, and the whole screen nudges up and down while moving left and right.
+    Box(modifier.then(if (tv) input.then(look) else look.then(input)), content = content)
 }
 
 @Composable
@@ -204,8 +208,12 @@ fun ActionButton(
 }
 
 @Composable
-fun Chip(text: String, selected: Boolean, accent: Color, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) =
-    FocusCard(onClick, shape = RoundedCornerShape(20.dp), color = if (selected) accent.copy(alpha = 0.28f) else Panel, focusKey = "chip:$text", onLongClick = onLongClick) {
+fun Chip(
+    text: String, selected: Boolean, accent: Color, onLongClick: (() -> Unit)? = null,
+    /** Needed where two chips on a screen read the same. */
+    focusKey: String = "chip:$text", onClick: () -> Unit,
+) =
+    FocusCard(onClick, shape = RoundedCornerShape(20.dp), color = if (selected) accent.copy(alpha = 0.28f) else Panel, focusKey = focusKey, onLongClick = onLongClick) {
         Text(
             text, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), maxLines = 1,
             color = if (selected) Color.White else Muted,

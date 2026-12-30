@@ -67,8 +67,8 @@ fun explain(e: PlaybackException) = when (e.errorCode) {
     else -> "This stream won't play."
 }
 
-class ExoEngine(context: Context) : Engine() {
-    private val playback = Playback(context, live = false)
+class ExoEngine(context: Context, private val live: Boolean = false) : Engine() {
+    private val playback = Playback(context, live)
     private val player = playback.player
 
     init {
@@ -78,11 +78,24 @@ class ExoEngine(context: Context) : Engine() {
                 buffering = state == Player.STATE_BUFFERING
                 ended = state == Player.STATE_ENDED
                 stalled = state == Player.STATE_BUFFERING && player.playWhenReady
+                if (state == Player.STATE_READY) { error = null; onReady?.invoke() }
+                // Live never truly ends, so this is a dropped connection.
+                if (live && state == Player.STATE_ENDED) onFailed?.invoke(null)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 stalled = playWhenReady && player.playbackState == Player.STATE_BUFFERING
+                onWanted?.invoke(playWhenReady)
             }
-            override fun onPlayerError(e: PlaybackException) { buffering = false; error = explain(e) }
+            override fun onPlayerError(e: PlaybackException) {
+                if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    return
+                }
+                buffering = false
+                error = explain(e)
+                onFailed?.invoke(error)
+            }
             override fun onVideoSizeChanged(size: VideoSize) {
                 aspect = size.aspect()
                 readInfo()
@@ -116,7 +129,9 @@ class ExoEngine(context: Context) : Engine() {
 
     override fun load(source: Source, startMs: Long) {
         playback.source.setDefaultRequestProperties(source.headers)
-        player.setMediaItem(MediaItem.Builder().setUri(source.url).setSubtitleConfigurations(source.subtitles.map(::subtitleTrack)).build())
+        error = null
+        silent = false
+        player.setMediaItem(MediaItem.Builder().setUri(source.url).setMimeType(source.mime).setSubtitleConfigurations(source.subtitles.map(::subtitleTrack)).build())
         if (startMs > 0) player.seekTo(startMs)
         player.prepare()
         player.playWhenReady = true
@@ -146,6 +161,7 @@ class ExoEngine(context: Context) : Engine() {
     }
 
     override fun release() = player.release()
+    override suspend fun stop() = player.stop()
 
     @Composable
     override fun Picture(modifier: Modifier) = AndroidView(

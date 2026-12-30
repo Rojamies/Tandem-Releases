@@ -41,7 +41,7 @@ android {
         targetSdk = 35
         versionCode = 100 + build
         // The version people see. Raise it for every release.
-        versionName = "0.5.4"
+        versionName = "0.5.5"
         buildConfigField("int", "BUILD", "$build")
         buildConfigField("boolean", "TEST_BUILD", "$testBuild")
         // Test builds always stay with the private repository.

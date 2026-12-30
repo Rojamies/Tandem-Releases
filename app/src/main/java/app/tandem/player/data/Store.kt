@@ -176,7 +176,10 @@ data class AppState(
     /** When each synced part last changed, by [Section] name. */
     val changed: Map<String, Long> = emptyMap(),
     // The rest belongs to this device and is never sent.
+    /** The player for movies and shows. */
     val engine: EngineKind = EngineKind.VLC,
+    /** The player for live TV. */
+    val liveEngine: EngineKind = EngineKind.EXO,
     /** Phones only: keeps the video in a corner after leaving the player, or the app. */
     val miniPlayer: Boolean = true,
     /**
@@ -195,6 +198,19 @@ data class AppState(
     /** The order of favourite films and shows in the library. */
     val titleSort: TitleSort = TitleSort.ADDED,
     val audioLanguage: AudioLanguage = AudioLanguage.ENGLISH,
+    /** TV: the version number in the corner of the menus. */
+    val showVersion: Boolean = true,
+    /** TV: a clock over everything, and how it looks. */
+    val showClock: Boolean = false,
+    val clockSize: ClockSize = ClockSize.MEDIUM,
+    val clockPlace: ClockPlace = ClockPlace.TOP_RIGHT,
+    val clockFade: ClockFade = ClockFade.NONE,
+    val timeStyle: TimeStyle = TimeStyle.DEVICE,
+    /** TV: how big movie and show posters are. */
+    val posterSize: PosterSize = PosterSize.MEDIUM,
+    /** TV: remote buttons that work while watching live TV. */
+    val lastChannelButton: RemoteButton = RemoteButton.RIGHT,
+    val recentButton: RemoteButton = RemoteButton.LEFT,
     val sync: SyncState = SyncState(),
     // Only read from saves made before 0.4, by [migrate].
     val iptv: IptvConfig? = null,
@@ -271,7 +287,9 @@ fun merge(mine: AppState, theirs: AppState, theirsWinTies: Boolean): AppState {
 }
 
 /** What is sent: everything except what belongs to one device. */
-fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH)
+fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, liveEngine = EngineKind.EXO, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH,
+    showVersion = true, showClock = false, clockSize = ClockSize.MEDIUM, clockPlace = ClockPlace.TOP_RIGHT, clockFade = ClockFade.NONE,
+    timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT)
 
 /**
  * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in
@@ -306,7 +324,7 @@ class Store(context: Context) {
         s.copy(titles = if (s.titles.any { it.id == t.id }) s.titles.filter { it.id != t.id } else listOf(t) + s.titles)
     }
 
-    fun watched(channelId: String) = update { s -> s.copy(recent = (listOf(channelId) + (s.recent - channelId)).take(5)) }
+    fun watched(channelId: String) = update { s -> s.copy(recent = (listOf(channelId) + (s.recent - channelId)).take(6)) }
 
     fun updatePlaylist(id: String, change: (IptvPlaylist) -> IptvPlaylist) = update { s ->
         s.copy(playlists = s.playlists.map { if (it.id == id) change(it) else it })

@@ -10,7 +10,8 @@ import app.tandem.player.addons.Subtitle
 
 data class Track(val id: String, val label: String, val selected: Boolean)
 
-data class Source(val url: String, val headers: Map<String, String>, val subtitles: List<Subtitle>)
+/** [mime] tells ExoPlayer what a stream is when its address doesn't. */
+data class Source(val url: String, val headers: Map<String, String>, val subtitles: List<Subtitle> = emptyList(), val mime: String? = null)
 
 enum class EngineKind(val label: String) {
     VLC("VLC"), EXO("ExoPlayer");
@@ -18,7 +19,7 @@ enum class EngineKind(val label: String) {
     val other get() = if (this == VLC) EXO else VLC
 }
 
-/** What the movie and TV player needs from a playback library, so the controls work with any of them. */
+/** What the players need from a playback library, so their controls work with any of them. */
 abstract class Engine {
     var playing by mutableStateOf(false)
         protected set
@@ -44,6 +45,12 @@ abstract class Engine {
     /** The picture's width over its height, or zero until it's known. */
     var aspect by mutableFloatStateOf(0f)
         protected set
+    /** It started, or started again. */
+    var onReady: (() -> Unit)? = null
+    /** It gave up. The reason is null when a live stream just ended. */
+    var onFailed: ((String?) -> Unit)? = null
+    /** Something other than the screen, such as a phone call, started or paused it. */
+    var onWanted: ((Boolean) -> Unit)? = null
     /** Whether the picture fills its space even if that changes its shape. */
     var stretch by mutableStateOf(false)
 
@@ -58,6 +65,8 @@ abstract class Engine {
     /** Null turns subtitles off. */
     abstract fun selectSubtitle(id: String?)
     abstract fun release()
+    /** Ends the connection, waiting until it has. [load] starts again. */
+    abstract suspend fun stop()
     /** The app left the screen. */
     open fun hidePicture() {}
     open fun showPicture() {}

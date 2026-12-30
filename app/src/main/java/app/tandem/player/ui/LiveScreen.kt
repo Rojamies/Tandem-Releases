@@ -1,23 +1,27 @@
 package app.tandem.player.ui
 
-import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -37,12 +41,19 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,8 +64,8 @@ import app.tandem.player.iptv.LiveState
 import app.tandem.player.iptv.Program
 import app.tandem.player.iptv.channel
 import coil.compose.AsyncImage
-import kotlinx.coroutines.delay
 import java.util.Date
+import kotlinx.coroutines.delay
 
 // Not text a service could use as a group's name.
 private const val ALL = "\u0000all"
@@ -99,6 +110,7 @@ fun LiveScreen(nav: Nav) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val store by graph.store.state.collectAsState()
@@ -120,9 +132,31 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
         }
     }
     var focused by remember { mutableStateOf<Channel?>(null) }
+    // A TV puts the groups away once focus has moved on to the channels.
+    val tv = LocalUiMode.current.isTv
+    var groupsOpen by rememberSaveable { mutableStateOf(true) }
+    var chosenNow by remember { mutableStateOf(0) }
+    val listState = rememberLazyListState()
+    val groupState = rememberLazyListState()
+    val firstChannel = remember { FocusRequester() }
+    val currentGroup = remember { FocusRequester() }
+    val groupColumn = remember { FocusRequester() }
+    /** The group last chosen, or the column it's in if it has been scrolled out of sight. */
+    fun backToGroups() = if (groupState.layoutInfo.visibleItemsInfo.any { it.index == groups.indexOf(group) + 1 }) currentGroup else groupColumn
+    // Back from the channels brings the groups out before the tabs.
+    BackHandler(tv && wide && !groupsOpen && !nav.railOpen) { runCatching { backToGroups().requestFocus() } }
+    LaunchedEffect(chosenNow) {
+        if (chosenNow == 0) return@LaunchedEffect
+        listState.scrollToItem(0)
+        repeat(30) {
+            withFrameNanos { }
+            if (!groupsOpen) return@LaunchedEffect
+            runCatching { firstChannel.requestFocus() }
+        }
+    }
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
-        LazyColumn(modifier, contentPadding = PaddingValues(12.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(modifier, listState, contentPadding = PaddingValues(12.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { Field(query, { query = it }, "Search channels", search = true, onDone = {}) }
             if (group == FAVOURITES && query.isBlank() && channels.size > 1) item { Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) } }
             if (channels.isEmpty()) item {
@@ -133,13 +167,27 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
             }
             itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
                 val from = if (group == FAVOURITES && store.playlists.size > 1) store.playlists.firstOrNull { it.id == c.playlist }?.name else null
-                ChannelRow(c, c.id in store.channels, i == 0, { focused = c }, from) { nav.open(Screen.LivePlayer(channels, i)) }
+                ChannelRow(c, c.id in store.channels, i == 0, { focused = c }, from, if (i == 0) Modifier.focusRequester(firstChannel) else Modifier) { nav.open(Screen.LivePlayer(channels, i)) }
             }
         }
     }
 
     if (wide) Row(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.width(190.dp).fillMaxHeight(), contentPadding = PaddingValues(4.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val width by animateDpAsState(if (!tv || groupsOpen) 190.dp else 0.dp, label = "groups")
+        // Put away just off the left edge, where pressing Left still finds it, and on the group last chosen.
+        Box(
+            Modifier.width(width).fillMaxHeight().focusRequester(groupColumn)
+                .onFocusChanged { if (it.hasFocus) groupsOpen = true }
+                .focusProperties {
+                    enter = {
+                        if (groupState.layoutInfo.visibleItemsInfo.any { it.index == groups.indexOf(group) + 1 }) currentGroup else FocusRequester.Default
+                    }
+                }
+                .focusGroup(),
+        ) {
+        Box(Modifier.wrapContentWidth(Alignment.End, unbounded = true).width(190.dp).alpha(width / 190.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize(), groupState, contentPadding = PaddingValues(4.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 FocusCard({ nav.open(Screen.Groups(playlist.id)) }, Modifier.fillMaxWidth(), color = Ink, focusKey = "groups", grow = false) {
                     Row(Modifier.padding(12.dp, 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -149,14 +197,23 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
                 }
             }
             items(groups) { g ->
-                FocusCard({ picked = g; query = "" }, Modifier.fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false) {
+                FocusCard({ picked = g; query = ""; if (tv) chosenNow++ }, (if (g == group) Modifier.focusRequester(currentGroup) else Modifier).fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false) {
                     Text(groupLabel(g), Modifier.padding(12.dp, 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+        }
+        }
+        Row(
+            Modifier.weight(1f).fillMaxHeight().onFocusChanged { if (it.hasFocus) groupsOpen = false }
+                // Left leads to the groups, not past them to the tabs hidden in the same place.
+                .focusProperties { exit = { if (tv && it == FocusDirection.Left) backToGroups() else FocusRequester.Default } }
+                .focusGroup(),
+        ) {
         list(Modifier.weight(1f).fillMaxHeight())
         if (LocalConfiguration.current.screenWidthDp >= 900) Column(Modifier.width(230.dp).padding(8.dp), Arrangement.spacedBy(12.dp)) {
             focused?.let { Schedule(lives.channel(it.id) ?: it, 6) }
+        }
         }
     } else Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -171,16 +228,21 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
 
 /** [from] names the service, for lists that mix several. */
 @Composable
-fun ChannelRow(c: Channel, favourite: Boolean, initial: Boolean, onFocus: () -> Unit, from: String? = null, onClick: () -> Unit) {
+fun ChannelRow(
+    c: Channel, favourite: Boolean, initial: Boolean, onFocus: () -> Unit, from: String? = null,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    val tv = LocalUiMode.current.isTv
     val guide = rememberGuide(c)
     val now = System.currentTimeMillis()
     val on = guide.firstOrNull { it.isOn(now) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FocusCard(onClick, Modifier.weight(1f), focusKey = "ch:${c.id}", initial = initial, grow = false, onFocus = onFocus) {
+        FocusCard(onClick, modifier.weight(1f), focusKey = "ch:${c.id}", initial = initial, grow = false, onFocus = onFocus) {
             Row(Modifier.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 ChannelLogo(c, Modifier.size(56.dp, 40.dp))
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(c.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // A TV's cards are wide, and event channels can still need a second line.
+                    Text(c.name, fontWeight = FontWeight.SemiBold, maxLines = if (tv) 2 else 1, overflow = TextOverflow.Ellipsis)
                     val line = listOfNotNull(from, on?.title).joinToString("   ")
                     // The guide arrives after the name, so its space is held from the start and nothing moves.
                     Text(line.ifEmpty { " " }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -218,7 +280,7 @@ fun ChannelLogo(c: Channel, modifier: Modifier) = Box(modifier, Alignment.Center
 @Composable
 fun Schedule(c: Channel, count: Int) {
     val guide = rememberGuide(c)
-    val time = DateFormat.getTimeFormat(LocalContext.current)
+    val time = rememberTimeFormat()
     val now = System.currentTimeMillis()
     Text(c.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
     if (guide.isEmpty()) Text("No guide for this channel.", color = Muted, style = MaterialTheme.typography.bodySmall)

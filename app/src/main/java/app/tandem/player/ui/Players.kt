@@ -1,5 +1,3 @@
-@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-
 package app.tandem.player.ui
 
 import android.app.Activity
@@ -9,7 +7,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.KeyEvent
-import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -20,11 +17,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,12 +38,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -59,33 +62,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.ui.PlayerView
+import app.tandem.player.data.RemoteButton
 import app.tandem.player.graph
 import app.tandem.player.iptv.Channel
 import app.tandem.player.iptv.channel
-import app.tandem.player.playback.Playback
-import app.tandem.player.playback.explain
-import app.tandem.player.playback.resizeMode
+import app.tandem.player.playback.Engine
+import app.tandem.player.playback.EngineKind
+import app.tandem.player.playback.ExoEngine
+import app.tandem.player.playback.Source
+import app.tandem.player.playback.VlcEngine
+import app.tandem.player.playback.vlcCanSend
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-
-@Composable
-private fun rememberPlayback(live: Boolean): Playback {
-    val context = LocalContext.current
-    val playback = remember { Playback(context.applicationContext, live) }
-    DisposableEffect(Unit) { onDispose { playback.player.release() } }
-    return playback
-}
+import kotlinx.coroutines.launch
 
 /** Full screen, and landscape on phones, for as long as a player is open. */
 @Composable
@@ -125,7 +120,7 @@ internal fun TouchButton(icon: ImageVector, label: String, onClick: () -> Unit) 
     Box(Modifier.size(48.dp).clickable(onClick = onClick), Alignment.Center) { Icon(icon, label, tint = Color.White) }
 
 @Composable
-fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
+fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     Immersive(!docked)
     val bare = docked || nav.inPip
     val state by graph.store.state.collectAsState()
@@ -133,9 +128,8 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
     var playing by remember { mutableStateOf(true) }
     val context = LocalContext.current
     val isTv = LocalUiMode.current.isTv
-    val playback = rememberPlayback(live = true)
-    val player = playback.player
-    var index by remember { mutableIntStateOf(start.coerceIn(channels.indices)) }
+    val channels = screen.channels
+    val index = screen.index
     // The list opened with may be old by now; event channels change their names through the day.
     val lives by graph.iptv.state.collectAsState()
     val channel = lives.channel(channels[index].id) ?: channels[index]
@@ -145,6 +139,20 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
     var error by remember { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
+    /** The channel that the chosen player couldn't manage, and so gets the other one. */
+    var fallback by remember { mutableStateOf<String?>(null) }
+
+    // VLC can't send every header, so some channels always use ExoPlayer.
+    fun kindFor(c: Channel) = when {
+        !vlcCanSend(c.headers) -> EngineKind.EXO
+        fallback == c.id -> state.liveEngine.other
+        else -> state.liveEngine
+    }
+    val kind = kindFor(channels[index])
+    fun current() = screen.channels[screen.index]
+    val engine = remember(kind) {
+        if (kind == EngineKind.VLC) VlcEngine(context.applicationContext, live = true) else ExoEngine(context.applicationContext, live = true)
+    }
 
     // Ways to try a channel, in order; each failure moves to the next.
     fun ways(c: Channel) =
@@ -154,37 +162,115 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
 
     fun zap(step: Int) {
         playing = true
-        index = (index + step).mod(channels.size)
+        screen.index = (screen.index + step).mod(screen.channels.size)
         attempt = 0
         rejoin = 0
         error = null
+        fallback = null
         overlayAt = System.nanoTime()
     }
 
-    fun load() {
-        val now = channels[index]
-        val ways = ways(now)
-        val (url, mime) = ways[attempt.coerceAtMost(ways.lastIndex)]
-        playback.source.setDefaultRequestProperties(now.headers)
-        player.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mime).build())
-        player.prepare()
-        player.playWhenReady = true
+    /** Goes to a channel from anywhere, adding it to the list being moved through if it isn't there. */
+    fun tune(c: Channel) {
+        val at = screen.channels.indexOfFirst { it.id == c.id }
+        if (at < 0) screen.channels = screen.channels.toMutableList().also { it.add(screen.index + 1, c) }
+        screen.index = if (at < 0) screen.index + 1 else at
+        overlayAt = System.nanoTime()
     }
 
-    // Watches the values itself, so a dropped channel also reconnects while the app is in the background,
-    // where nothing is redrawn.
-    LaunchedEffect(Unit) {
-        snapshotFlow { Triple(index, attempt, rejoin) }.collectLatest { (_, tried, again) ->
-            // Stop at once, since many providers allow one connection; then wait out quick channel changes.
-            player.stop()
-            buffering = true
-            delay(if (tried == 0 && again == 0) 250 else 1000)
-            load()
+    // The channels watched before this one, newest first.
+    fun earlier(): List<Channel> = graph.store.state.value.recent.filter { it != current().id }.mapNotNull(graph.iptv.state.value::channel).take(5)
+    var recents by remember { mutableStateOf<List<Channel>?>(null) }
+    var recentsAt by remember { mutableLongStateOf(0L) }
+    fun none() = Toast.makeText(context, "No other recent channels yet.", Toast.LENGTH_SHORT).show()
+    fun lastChannel() { earlier().firstOrNull()?.let(::tune) ?: none() }
+    fun showRecents() {
+        val list = earlier()
+        if (list.isEmpty()) return none()
+        visible = false
+        recentsAt = System.nanoTime()
+        recents = list
+    }
+    fun closeRecents() {
+        recents = null
+        runCatching { focus.requestFocus() }
+    }
+
+    var readyAt by remember { mutableLongStateOf(0L) }
+
+    fun load(on: Engine) {
+        val now = current()
+        val ways = ways(now)
+        val (url, mime) = ways[attempt.coerceAtMost(ways.lastIndex)]
+        readyAt = 0
+        on.load(Source(url, now.headers, mime = mime), 0)
+    }
+
+    /** Whether this channel can still be given to the other player. */
+    fun tryOther(): Boolean {
+        val c = current()
+        if (fallback == c.id || !vlcCanSend(c.headers)) return false
+        fallback = c.id
+        attempt = 0
+        rejoin = 0
+        return true
+    }
+
+    fun failed(reason: String?) {
+        val steady = readyAt != 0L && System.nanoTime() - readyAt > 30_000_000_000
+        readyAt = 0
+        // A connection that had held is worth making again the same way.
+        if (steady) rejoin++
+        else if (attempt < ways(current()).lastIndex) attempt++
+        else if (!tryOther()) {
+            error = reason ?: "The channel stopped."
+            buffering = false
         }
     }
+
+    var stopped by remember { mutableStateOf(false) }
+    DisposableEffect(engine) {
+        // Stopping the player this one takes over from says nothing about this one.
+        stopped = false
+        engine.onReady = { error = null; if (readyAt == 0L) readyAt = System.nanoTime() }
+        engine.onFailed = ::failed
+        // Audio focus and unplugged headphones pause the player by themselves.
+        engine.onWanted = { playing = it }
+        onDispose { engine.release() }
+    }
+    // Watches the values itself, so a dropped channel also reconnects while the app is in the background,
+    // where nothing is redrawn.
+    // The channel last loaded, kept when the other player takes over.
+    var last by remember { mutableStateOf(current().id) }
+    LaunchedEffect(engine) {
+        snapshotFlow { Triple(current().id, attempt, rejoin) }.collectLatest { (id, tried, again) ->
+            // A new channel starts afresh, however it was picked.
+            if (id != last) {
+                last = id
+                playing = true
+                error = null
+                fallback = null
+                if (attempt != 0 || rejoin != 0) {
+                    attempt = 0
+                    rejoin = 0
+                    return@collectLatest
+                }
+            }
+            // The next channel may need the other player, which takes over from here.
+            if (kindFor(current()) != kind) return@collectLatest
+            // Stop at once, since many providers allow one connection; then wait out quick channel changes.
+            buffering = true
+            engine.stop()
+            delay(if (tried == 0 && again == 0) 250 else 1000)
+            load(engine)
+        }
+    }
+    LaunchedEffect(engine) { snapshotFlow { engine.buffering to engine.playing }.collect { (waiting, on) -> buffering = waiting && !on } }
+    // A sound format that this player can't decode here.
+    LaunchedEffect(engine, engine.silent) { if (engine.silent) tryOther() }
     // Channels only passed on the way to another don't count as watched.
     LaunchedEffect(channel.id) {
-        delay(10_000)
+        delay(3000)
         if (error == null) graph.store.watched(channel.id)
     }
     LaunchedEffect(overlayAt) {
@@ -192,89 +278,121 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
         delay(5000)
         visible = false
     }
-    DisposableEffect(Unit) {
-        val listener = object : Player.Listener {
-            /** When the stream last started playing, or zero. */
-            private var readyAt = 0L
-
-            override fun onPlaybackStateChanged(state: Int) {
-                buffering = state == Player.STATE_BUFFERING
-                // Stopped, or about to load something else. An error is reported before this.
-                if (state == Player.STATE_IDLE) readyAt = 0
-                if (state == Player.STATE_READY) {
-                    error = null
-                    if (readyAt == 0L) readyAt = System.nanoTime()
-                }
-                // Live never truly ends, so this is a dropped connection.
-                if (state == Player.STATE_ENDED) retry(null)
-            }
-
-            override fun onPlayerError(e: PlaybackException) {
-                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                    player.seekToDefaultPosition()
-                    player.prepare()
-                } else retry(e)
-            }
-
-            private fun retry(e: PlaybackException?) {
-                val steady = readyAt != 0L && System.nanoTime() - readyAt > 30_000_000_000
-                readyAt = 0
-                // A connection that had held is worth making again the same way.
-                if (steady) rejoin++
-                else if (attempt < ways(channels[index]).lastIndex) attempt++
-                else {
-                    error = e?.let(::explain) ?: "The channel stopped."
-                    buffering = false
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+    val scope = rememberCoroutineScope()
+    // Starts at once, so that the connection is closed before anything else asks for one.
+    fun stop() {
+        stopped = true
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.stop() }
     }
-    var stopped by remember { mutableStateOf(false) }
-    LifecycleStartEffect(Unit) {
-        if (stopped && playing) { stopped = false; load() }
+    fun resume() {
+        stopped = false
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.stop(); load(engine) }
+    }
+    LifecycleStartEffect(engine) {
+        engine.showPicture()
+        if (stopped && playing) resume()
         onStopOrDispose {
-            if (isTv || !graph.store.state.value.backgroundPlay) { stopped = true; player.stop() }
+            if (isTv || !graph.store.state.value.backgroundPlay) stop()
+            // Android throws the picture's surface away, and VLC only draws again on a new connection.
+            engine.hidePicture()
         }
     }
     // Live has no pause worth keeping: stop, and join again where the channel is now.
-    ReportPlaying(channel.name, { "Live TV" }, { playing }, { playing = true; stopped = false; load() }, { playing = false; stopped = true; player.stop() })
-    // Audio focus and unplugged headphones pause the player by themselves.
-    DisposableEffect(Unit) {
-        val listener = object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { playing = playWhenReady }
+    ReportPlaying(channel.name, { "Live TV" }, { playing }, { playing = true; resume() }, { playing = false; stop() })
+    // Also on coming back to a channel that was heard from the guide.
+    LaunchedEffect(docked) {
+        if (docked) {
+            recents = null
+            return@LaunchedEffect
         }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        overlayAt = System.nanoTime()
+        runCatching { focus.requestFocus() }
+        if (error != null) {
+            error = null
+            attempt = 0
+            rejoin = 0
+            load(engine)
+        } else if (isTv && !playing) {
+            playing = true
+            resume()
+        }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val canDock = !isTv && state.miniPlayer && error == null
     BackHandler(!docked) { nav.exitPlayer(canDock) }
+    BackHandler(!docked && recents != null) { closeRecents() }
+    // Unused while the list of recent channels is open, so left alone by it.
+    LaunchedEffect(recents != null, recentsAt) {
+        if (recents == null) return@LaunchedEffect
+        delay(10_000)
+        closeRecents()
+    }
+    /** Whether OK is down and may yet turn into a hold, and whether what follows a hold is still to be ignored. */
+    var okDown by remember { mutableStateOf(false) }
+    var okHeld by remember { mutableStateOf(false) }
+    fun toggleInfo() { if (visible) visible = false else overlayAt = System.nanoTime() }
+    /** Does what a remote button was given to do. False if it was given nothing. */
+    fun press(button: RemoteButton): Boolean {
+        val s = graph.store.state.value
+        when (button) {
+            s.lastChannelButton -> lastChannel()
+            s.recentButton -> showRecents()
+            else -> return false
+        }
+        return true
+    }
     if (!docked) nav.CaptureKeys { k ->
         if (error != null) return@CaptureKeys false
         val down = k.action == KeyEvent.ACTION_DOWN
+        val first = down && k.repeatCount == 0
+        val ok = k.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == KeyEvent.KEYCODE_ENTER
+        if (ok && okHeld) {
+            if (first) okHeld = false else {
+                if (!down) okHeld = false
+                return@CaptureKeys true
+            }
+        }
+        if (recents != null) {
+            // Left, right and OK belong to the list. Changing channel closes it.
+            recentsAt = System.nanoTime()
+            if (k.keyCode == KeyEvent.KEYCODE_CHANNEL_UP || k.keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) closeRecents()
+            when (k.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> { if (down) closeRecents(); return@CaptureKeys true }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> return@CaptureKeys false
+            }
+        }
+        val s = graph.store.state.value
+        val holds = s.lastChannelButton == RemoteButton.HOLD_OK || s.recentButton == RemoteButton.HOLD_OK
         when (k.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { if (down) zap(1); true }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { if (down) zap(-1); true }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO -> { if (down) { if (visible) visible = false else overlayAt = System.nanoTime() }; true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (!holds) { if (down) toggleInfo() }
+                // With something on a hold, a plain press can only act on release.
+                else if (first) okDown = true
+                else if (down && okDown) { okDown = false; okHeld = true; press(RemoteButton.HOLD_OK) }
+                else if (!down && okDown) { okDown = false; toggleInfo() }
+                true
+            }
+            KeyEvent.KEYCODE_INFO -> { if (down) toggleInfo(); true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (first) press(RemoteButton.LEFT) else s.lastChannelButton == RemoteButton.LEFT || s.recentButton == RemoteButton.LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (first) press(RemoteButton.RIGHT) else s.lastChannelButton == RemoteButton.RIGHT || s.recentButton == RemoteButton.RIGHT
+            KeyEvent.KEYCODE_MENU -> if (first) press(RemoteButton.MENU) else s.lastChannelButton == RemoteButton.MENU || s.recentButton == RemoteButton.MENU
             else -> false
         }
     }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .focusRequester(focus).focusable()
+            .focusRequester(focus).focusable(!docked)
             .clickable(remember { MutableInteractionSource() }, null, enabled = !isTv && !bare) { if (visible) visible = false else overlayAt = System.nanoTime() },
     ) {
         val stretched = state.stretch && !bare
-        AndroidView(
-            factory = { PlayerView(it).apply { useController = false; this.player = player; isFocusable = false } },
-            modifier = Modifier.fillMaxSize(),
-            update = { it.resizeMode = resizeMode(stretched) },
-            onRelease = { it.player = null },
-        )
-        if (buffering && error == null) CircularProgressIndicator(Modifier.align(Alignment.Center), Live)
+        SideEffect { engine.stretch = stretched }
+        Box(Modifier.fillMaxSize(), Alignment.Center) {
+            val shaped = !stretched && engine.aspect >= 1f
+            key(engine) { engine.Picture(if (shaped) Modifier.aspectRatio(engine.aspect) else Modifier.fillMaxSize()) }
+        }
+        if (buffering && error == null && !(docked && isTv)) CircularProgressIndicator(Modifier.align(Alignment.Center), Live)
         if (!bare && visible && error == null) {
             if (!isTv) Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.SpaceBetween) {
                 TouchButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { nav.exitPlayer(canDock) }
@@ -289,7 +407,13 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
             }
             LiveInfo(channel, index, channels.size, Modifier.align(Alignment.BottomCenter))
         }
-        if (error != null && bare) Text("Channel stopped", Modifier.align(Alignment.Center), color = Color.White, style = MaterialTheme.typography.bodySmall)
+        if (error != null && bare && !isTv) Text("Channel stopped", Modifier.align(Alignment.Center), color = Color.White, style = MaterialTheme.typography.bodySmall)
+        recents?.takeIf { !bare }?.let { list ->
+            RecentBar(list, Modifier.align(Alignment.BottomCenter)) { c ->
+                closeRecents()
+                tune(c)
+            }
+        }
         error?.takeIf { !bare }?.let { message ->
             Column(
                 Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(14.dp)).padding(24.dp),
@@ -298,9 +422,40 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
                 Text(channel.name, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text(message, color = Muted, textAlign = TextAlign.Center)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionButton("Try again", { error = null; attempt = 0; load(); focus.requestFocus() }, initial = true)
+                    ActionButton("Try again", {
+                        error = null
+                        attempt = 0
+                        rejoin = 0
+                        // Going back to the chosen player loads the channel by itself.
+                        if (fallback != null) fallback = null else load(engine)
+                        focus.requestFocus()
+                    }, initial = true)
                     ActionButton("Next channel", { zap(1); focus.requestFocus() })
                     ActionButton("Open in another app", { openElsewhere(context, channel.url) })
+                }
+            }
+        }
+    }
+}
+
+/** The channels watched before this one, to pick from without leaving the picture. */
+@Composable
+private fun RecentBar(channels: List<Channel>, modifier: Modifier, onPick: (Channel) -> Unit) {
+    val first = rememberFocus()
+    Column(
+        modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))).padding(32.dp, 48.dp, 32.dp, 24.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Recent channels", color = Color.White, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            channels.forEachIndexed { i, c ->
+                key(c.id) {
+                    FocusCard({ onPick(c) }, (if (i == 0) Modifier.focusRequester(first) else Modifier).weight(1f, fill = false).width(170.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                            ChannelLogo(c, Modifier.height(40.dp).fillMaxWidth())
+                            Text(c.name, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
         }
@@ -311,7 +466,7 @@ fun LivePlayer(nav: Nav, channels: List<Channel>, start: Int, docked: Boolean) {
 private fun LiveInfo(c: Channel, index: Int, total: Int, modifier: Modifier) {
     val guide = rememberGuide(c)
     val now = System.currentTimeMillis()
-    val time = android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+    val time = rememberTimeFormat()
     val on = guide.firstOrNull { it.isOn(now) }
     val next = guide.firstOrNull { it.start > now }
     Row(

@@ -40,7 +40,8 @@ fun LibraryScreen(nav: Nav) {
     val channels = remember(state.channels, lives) { state.channels.mapNotNull(lives::channel) }
 
     LazyVerticalGrid(
-        if (kind == Kind.CHANNELS) GridCells.Adaptive(320.dp) else GridCells.Adaptive(if (LocalUiMode.current.wide) 124.dp else 104.dp),
+        if (kind == Kind.CHANNELS) GridCells.Adaptive(if (LocalUiMode.current.isTv) 420.dp else 320.dp)
+        else GridCells.Adaptive(if (LocalUiMode.current.wide) 124.dp * posterScale() else 104.dp),
         Modifier.fillMaxSize().swipeTabs(Kind.entries, kind) { kind = it }, contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(if (kind == Kind.CHANNELS) 6.dp else 14.dp),
     ) {

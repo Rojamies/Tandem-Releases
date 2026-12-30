@@ -4,17 +4,17 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -27,22 +27,23 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -57,9 +58,12 @@ import kotlin.math.roundToInt
 @Composable
 fun PlayerLayer(nav: Nav, screen: Screen, docked: Boolean) {
     val state by graph.store.state.collectAsState()
+    val tv = LocalUiMode.current.isTv
     val small = docked && !nav.inPip
+    /** A TV's channel heard behind the guide, with nothing to see. */
+    val unseen = tv && docked
     // Turning the miniplayer off closes the one that's open.
-    LaunchedEffect(docked, state.miniPlayer) { if (docked && !state.miniPlayer) nav.mini = null }
+    LaunchedEffect(docked, state.miniPlayer) { if (docked && !state.miniPlayer && !tv) nav.mini = null }
     var space by remember { mutableStateOf(IntSize.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
@@ -76,16 +80,17 @@ fun PlayerLayer(nav: Nav, screen: Screen, docked: Boolean) {
         Box(Modifier.fillMaxSize().onSizeChanged { space = it }) {
             Box(
                 // Above the bar at the bottom.
-                if (small) Modifier.align(BiasAlignment(1f, 1f)).offset { within(nav.miniOffset).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+                if (unseen) Modifier.size(1.dp).alpha(0f)
+                else if (small) Modifier.align(BiasAlignment(1f, 1f)).offset { within(nav.miniOffset).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
                     .navigationBarsPadding().padding(end = 10.dp, bottom = 90.dp).width(220.dp).aspectRatio(16f / 9f).onSizeChanged { size = it }
                 else Modifier.fillMaxSize(),
             ) {
                 when (screen) {
                     is Screen.Vod -> VodPlayer(nav, screen, docked)
-                    is Screen.LivePlayer -> LivePlayer(nav, screen.channels, screen.start, docked)
+                    is Screen.LivePlayer -> LivePlayer(nav, screen, docked)
                     else -> Unit
                 }
-                if (small) {
+                if (small && !unseen) {
                     // Tap to open it up, or drag to move it out of the way.
                     Box(
                         Modifier.fillMaxSize()
