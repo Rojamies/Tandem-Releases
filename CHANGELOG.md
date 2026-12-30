@@ -4,7 +4,7 @@ What changed in each version of Tandem, newest first. Download the latest from [
 
 ## 0.5.3 (December 30, 2026)
 - TV: add add-ons from any phone or computer browser. Choose Settings > Movies & TV > Add from a phone or computer.
-- Updates no longer need a sign-in token.
+- First public release, updates no longer require a sign-in token.
 
 ## 0.5.2 (December 30, 2026)
 - Channel lists, including event channels, refresh by themselves. Choose how often in Settings.
