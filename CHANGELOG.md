@@ -2,6 +2,10 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.5.4 (December 30, 2026)
+- No change to how the app works.
+- The source code is now public under the GPL-3.0 license.
+
 ## 0.5.3 (December 30, 2026)
 - TV: add add-ons from any phone or computer browser. Choose Settings > Movies & TV > Add from a phone or computer.
 - First public release, updates no longer require a sign-in token.
