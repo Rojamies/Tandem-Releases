@@ -2,6 +2,17 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.5.5 (December 30, 2026)
+- TV: the tabs and channel groups slide away once you're past them, leaving wider channel cards.
+- TV: a live channel keeps playing while you browse the guide.
+- TV: remote buttons for the last channel and a list of recent channels.
+- TV: optional on-screen clock, poster sizes and version number, under Settings > Appearance.
+- TV: fixed the screen nudging up and down when moving between titles.
+- Live TV can use VLC, with its own player setting.
+- VLC now mixes surround sound to stereo, so videos that were silent on some TVs should be heard. For surround sound, use ExoPlayer.
+- Fixes for recently watched channels on Home.
+- Choose 12 or 24-hour time.
+
 ## 0.5.4 (December 30, 2026)
 - No change to how the app works.
 - The source code is now public under the GPL-3.0 license.
