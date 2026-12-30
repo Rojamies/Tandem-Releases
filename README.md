@@ -54,6 +54,19 @@ On the TV choose Settings > Devices & updates > Pair with a phone, and on the ph
 Devices & updates > Scan TV code. Sign-ins, add-ons, favourites and watch history then stay the same on both.
 They sync over your home network, encrypted, while Tandem is open on both; nothing goes through a server.
 
+## Issues, requests and questions
+
+Post them in the [Issues tab](../../issues). Choose **[New issue](../../issues/new/choose)**, then the type that fits,
+which tags your post for you:
+
+| Type | Tag | Use it for |
+| --- | --- | --- |
+| Issue | `bug` | Something is not working |
+| Request | `request` | A feature or change you would like |
+| Question | `question` | How something works |
+
+Issues are public, so never include IPTV sign-ins, server addresses, add-on links or tokens, also in screenshots.
+
 ## Android developer verification
 
 Tandem is not registered with Google. Once Google enforces developer verification where you live, installing or
