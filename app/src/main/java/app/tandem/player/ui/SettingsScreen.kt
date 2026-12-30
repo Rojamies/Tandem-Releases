@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tandem.player.BuildConfig
 import app.tandem.player.addons.AddonClient
 import app.tandem.player.addons.AddonRepository
 import app.tandem.player.data.IptvConfig
@@ -66,7 +67,11 @@ enum class SettingsGroup(val label: String, val summary: String, val accent: Col
     LIVE("Live TV", "Services, channel groups and refreshing", Live),
     ON_DEMAND("Movies & TV", "Add-ons, rows on Home and next episode", OnDemand),
     PLAYBACK("Playback", "Video player, picture and audio language", OnDemand),
-    DEVICES("Devices & updates", "Pairing, syncing and app updates", Color.White),
+    DEVICES(
+        if (BuildConfig.SELF_UPDATE) "Devices & updates" else "Devices",
+        if (BuildConfig.SELF_UPDATE) "Pairing, syncing and app updates" else "Pairing and syncing",
+        Color.White,
+    ),
 }
 
 @Composable
@@ -263,7 +268,7 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
             }
             SettingsGroup.DEVICES -> {
                 DevicesSection(nav)
-                UpdatesSection()
+                if (BuildConfig.SELF_UPDATE) UpdatesSection()
             }
         }
     }

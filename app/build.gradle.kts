@@ -7,8 +7,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// GitHub numbers its builds and the app compares them to find updates. Local builds are build 0.
-val build = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0
+// GitHub numbers its builds and the app compares them to find updates. The public copy of the source records the
+// number in version.properties, so that others build the same version. Other local builds are build 0.
+val recorded = Properties().apply {
+    val f = rootProject.file("version.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val build = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: recorded.getProperty("versionCode")?.toInt()?.minus(100) ?: 0
+
+// -Pfdroid is for app stores that do the updating themselves: it leaves out Tandem's own updater.
+val fdroid = project.hasProperty("fdroid")
 
 // Test builds are a separate app, so they install next to the released one.
 val testBuild = System.getenv("TEST_BUILD") == "true"
@@ -33,15 +41,25 @@ android {
         targetSdk = 35
         versionCode = 100 + build
         // The version people see. Raise it for every release.
-        versionName = "0.5.3"
+        versionName = "0.5.4"
         buildConfigField("int", "BUILD", "$build")
         buildConfigField("boolean", "TEST_BUILD", "$testBuild")
         // Test builds always stay with the private repository.
         buildConfigField("String", "PUBLIC_REPO", "\"${if (testBuild) "" else publicRepo}\"")
+        buildConfigField("boolean", "SELF_UPDATE", "${!fdroid}")
         if (testBuild) applicationIdSuffix = ".test"
         manifestPlaceholders["appName"] = if (testBuild) "Tandem Test" else "Tandem"
         // Phones and TVs are all ARM. -Pemulator adds the PC emulators' type, which would only waste space.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + if (project.hasProperty("emulator")) listOf("x86", "x86_64") else emptyList() }
+    }
+
+    // Removes the permissions that only the updater needs.
+    if (fdroid) sourceSets.getByName("release").manifest.srcFile("src/fdroid/AndroidManifest.xml")
+
+    // Leaves out a list of libraries that only Google can read, which F-Droid doesn't accept.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {

@@ -72,7 +72,7 @@ fun DevicesSection(nav: Nav) = Section(if (LocalUiMode.current.isTv) "Your phone
     }
     val scan = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let(::pair) }
 
-    Text("Sign-ins, add-ons, favourites and watch history stay the same on both. On the TV, open Settings, then Devices & updates, and choose Pair with a phone.", color = Muted)
+    Text("Sign-ins, add-ons, favourites and watch history stay the same on both. On the TV, open Settings, then ${SettingsGroup.DEVICES.label}, and choose Pair with a phone.", color = Muted)
     state.sync.peers.forEach { p ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {

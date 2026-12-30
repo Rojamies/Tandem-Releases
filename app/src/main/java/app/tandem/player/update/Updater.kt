@@ -76,7 +76,11 @@ class Updater(private val context: Context, private val store: Store, private va
     private var opened = false
 
     /** What checks are made with: nothing for public releases, and null when a token is still needed. */
-    private fun access(): String? = if (BuildConfig.PUBLIC_REPO.isNotEmpty()) "" else store.state.value.githubToken
+    private fun access(): String? = when {
+        !BuildConfig.SELF_UPDATE -> null
+        BuildConfig.PUBLIC_REPO.isNotEmpty() -> ""
+        else -> store.state.value.githubToken
+    }
 
     private fun Request.Builder.signedWith(token: String) = apply { if (token.isNotEmpty()) header("Authorization", "Bearer $token") }
 

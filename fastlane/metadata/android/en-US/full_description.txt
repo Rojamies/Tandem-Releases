@@ -1,0 +1,27 @@
+Tandem puts live TV and on-demand video in one app, for phones, tablets and Android TV / Google TV.
+
+Tandem comes with no channels, streams or stream-finding add-ons. You connect services you have the right to use. Titles and posters come from Stremio's public Cinemeta catalogue.
+
+<b>Live TV</b>
+<ul>
+<li>Several IPTV services side by side, through an Xtream Codes login or an M3U link</li>
+<li>Programme guide, search, favourites, and groups you can hide and sort</li>
+</ul>
+
+<b>Movies and shows</b>
+<ul>
+<li>Streams and subtitles from the Stremio-compatible add-ons you install</li>
+<li>Resume where you stopped, watched ticks, and automatic next episode</li>
+<li>A library of favourites</li>
+</ul>
+
+<b>Phone and TV together</b>
+<ul>
+<li>Pair them to keep sign-ins, add-ons, favourites and watch history the same, over your home network</li>
+<li>Add an add-on to the TV from any phone or computer browser</li>
+</ul>
+
+<b>On phones</b>
+<ul>
+<li>Miniplayer, picture-in-picture and background play</li>
+</ul>
