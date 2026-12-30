@@ -1,0 +1,349 @@
+package app.tandem.player.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.tandem.player.addons.AddonClient
+import app.tandem.player.addons.AddonRepository
+import app.tandem.player.data.IptvConfig
+import app.tandem.player.data.IptvPlaylist
+import app.tandem.player.data.IptvType
+import app.tandem.player.data.defaultName
+import app.tandem.player.graph
+import app.tandem.player.iptv.LiveState
+import app.tandem.player.playback.AudioLanguage
+import app.tandem.player.playback.EngineKind
+import java.util.UUID
+
+@Composable
+internal fun Section(title: String, accent: Color, content: @Composable ColumnScope.() -> Unit) =
+    Surface(color = Panel, shape = RoundedCornerShape(14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), Arrangement.spacedBy(10.dp)) {
+            Text(title, color = accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+
+/** The groups the settings are sorted into. */
+enum class SettingsGroup(val label: String, val summary: String, val accent: Color) {
+    LIVE("Live TV", "Services, channel groups and refreshing", Live),
+    ON_DEMAND("Movies & TV", "Add-ons, rows on Home and next episode", OnDemand),
+    PLAYBACK("Playback", "Video player, picture and audio language", OnDemand),
+    DEVICES("Devices & updates", "Pairing, syncing and app updates", Color.White),
+}
+
+@Composable
+fun SettingsScreen(nav: Nav) = SettingsColumn {
+    SettingsGroup.entries.forEach { g ->
+        FocusCard({ nav.open(Screen.SettingsPage(g)) }, Modifier.fillMaxWidth(), focusKey = "settings:${g.name}", grow = false) {
+            Column(Modifier.padding(18.dp), Arrangement.spacedBy(4.dp)) {
+                Text(g.label, color = g.accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                Text(g.summary, color = Muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).widthIn(max = 720.dp),
+    Arrangement.spacedBy(14.dp), content = content,
+)
+
+@Composable
+private fun Hint(text: String) = Text(text, color = Muted, style = MaterialTheme.typography.bodySmall)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
+    val state by graph.store.state.collectAsState()
+    val lives by graph.iptv.state.collectAsState()
+    val addons by graph.addons.addons.collectAsState()
+    val addonErrors by graph.addons.errors.collectAsState()
+    val actions = rememberActions()
+    var link by rememberSaveable { mutableStateOf("") }
+    var removing by remember { mutableStateOf<IptvPlaylist?>(null) }
+
+    fun addAddon() {
+        if (link.isBlank()) return
+        actions.run("Checking the add-on…") {
+            val url = AddonClient.normaliseUrl(link)
+            AddonClient.load(url)
+            graph.store.update { it.copy(addons = AddonRepository.ordered(it.addons + url)) }
+            link = ""
+        }
+    }
+
+    SettingsColumn {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            // Also where the remote starts.
+            ActionButton("Back", { nav.back() }, initial = true, focusKey = "settings-back")
+            Heading(group.label)
+        }
+        when (group) {
+            SettingsGroup.LIVE -> {
+                Section("Services", Live) {
+                    if (state.playlists.isEmpty()) Text("No services yet", color = Muted)
+                    state.playlists.forEach { p ->
+                        key(p.id) {
+                            Column(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp)) {
+                                Text(p.name, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    when (val l = lives[p.id]) {
+                                        is LiveState.Ready -> "${l.channels.size} channels" + p.visible(l.groups).size.let { if (it < l.groups.size) ", showing $it of ${l.groups.size} groups" else " in ${l.groups.size} groups" }
+                                        is LiveState.Failed -> l.message
+                                        else -> "Loading channels…"
+                                    },
+                                    color = Muted, style = MaterialTheme.typography.bodySmall,
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ActionButton("Groups", { nav.open(Screen.Groups(p.id)) }, focusKey = "groups:${p.id}")
+                                    ActionButton("Edit", { nav.open(Screen.IptvLogin(p.id)) }, focusKey = "edit:${p.id}")
+                                    ActionButton("Reload", { graph.iptv.reload(p.id) }, focusKey = "reload:${p.id}")
+                                    ActionButton("Remove", { removing = p }, focusKey = "remove:${p.id}")
+                                }
+                            }
+                        }
+                    }
+                    ActionButton(if (state.playlists.isEmpty()) "Sign in" else "Add another service", { nav.open(Screen.IptvLogin(null)) }, focusKey = "add-playlist")
+                }
+                Section("Channel refresh", Live) {
+                    Hint("Updates channel names, such as event channels, while the app is open.")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 360 to "6 hours", 0 to "Off").forEach { (minutes, label) ->
+                            Chip(label, state.refreshMinutes == minutes, Live) { graph.store.update { it.copy(refreshMinutes = minutes) } }
+                        }
+                    }
+                    Hint("When you open the app again and it was still in memory. After a full restart, channels always load fresh.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Refresh on open", state.refreshOnOpen, Live) { graph.store.update { it.copy(refreshOnOpen = true) } }
+                        Chip("Keep the list", !state.refreshOnOpen, Live) { graph.store.update { it.copy(refreshOnOpen = false) } }
+                    }
+                    Hint("While a player fills the screen. Waiting keeps a big download from competing with what you're watching.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Wait until I leave", state.holdRefresh, Live) { graph.store.update { it.copy(holdRefresh = true) } }
+                        Chip("Refresh anyway", !state.holdRefresh, Live) { graph.store.update { it.copy(holdRefresh = false) } }
+                    }
+                }
+            }
+            SettingsGroup.ON_DEMAND -> {
+                Section("Play the next episode automatically", OnDemand) {
+                    Text("When an episode ends, the next one starts by itself.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("On", state.autoplayNext, OnDemand) { graph.store.update { it.copy(autoplayNext = true) } }
+                        Chip("Off", !state.autoplayNext, OnDemand) { graph.store.update { it.copy(autoplayNext = false) } }
+                    }
+                }
+                Section("Add-ons", OnDemand) {
+                    Text("Works with Stremio add-on links. Only add ones you trust: an add-on sees which titles you open.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    val urls = AddonRepository.ordered(state.addons)
+                    if (urls.size > 1) Text("The top add-on comes first, both for streams and for rows on Home.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    var moved by remember { mutableStateOf<String?>(null) }
+                    fun move(url: String, step: Int) {
+                        moved = url
+                        graph.store.update { s ->
+                            val list = AddonRepository.ordered(s.addons).toMutableList()
+                            val i = list.indexOf(url)
+                            if (i + step in list.indices) list.add(i + step, list.removeAt(i))
+                            s.copy(addons = list)
+                        }
+                    }
+                    urls.forEachIndexed { i, url ->
+                        key(url) {
+                            val addon = addons.firstOrNull { it.url == url }
+                            val builtIn = url == AddonRepository.CINEMETA
+                            val view = remember { BringIntoViewRequester() }
+                            LaunchedEffect(i) { if (moved == url) view.bringIntoView() }
+                            Column(Modifier.bringIntoViewRequester(view), Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        // Show the site only: the rest of the link can hold private settings.
+                                        Text("${i + 1}. " + (addon?.name ?: url.substringAfter("://").substringBefore('/')), fontWeight = FontWeight.SemiBold)
+                                        (addonErrors[url] ?: if (builtIn) "Built in. Titles, posters and episode lists." else addon?.description)
+                                            ?.let { Text(it, color = if (addonErrors[url] != null) Live else Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
+                                    }
+                                    if (urls.size > 1) {
+                                        IconAction(Icons.Filled.KeyboardArrowUp, "Move up", focusKey = "up:$url") { move(url, -1) }
+                                        IconAction(Icons.Filled.KeyboardArrowDown, "Move down", focusKey = "down:$url") { move(url, 1) }
+                                    }
+                                    if (!builtIn) IconAction(Icons.Filled.Delete, "Remove", focusKey = "delete:$url") { graph.store.update { it.copy(addons = it.addons - url, offHome = it.offHome.filterTo(HashSet()) { k -> k != url && !k.startsWith("$url|") }) } }
+                                }
+                                if (addon != null && addon.homeCatalogs.isNotEmpty()) {
+                                    ActionButton("Rows on Home: ${addon.shownOnHome(state.offHome).size} of ${addon.homeCatalogs.size}", { nav.open(Screen.HomeRows(url)) }, focusKey = "home:$url")
+                                }
+                            }
+                        }
+                    }
+                    // Typing a long link with a remote is painful.
+                    if (LocalUiMode.current.isTv) ActionButton("Add from a phone or computer", { nav.open(Screen.AddonWeb) })
+                    Field(link, { link = it }, "Add-on link", uri = true, onDone = ::addAddon)
+                    ActionButton("Add", ::addAddon)
+                }
+            }
+            SettingsGroup.PLAYBACK -> {
+                Section("Video player for movies & TV", OnDemand) {
+                    Text("If the picture or sound isn't right, try the other one. You can also switch while watching.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EngineKind.entries.forEach { k -> Chip(k.label, state.engine == k, OnDemand) { graph.store.update { it.copy(engine = k) } } }
+                    }
+                }
+                Section("Audio language", OnDemand) {
+                    Hint("Where a video or channel has more than one, this one is picked. You can still switch while watching a movie or episode.")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AudioLanguage.entries.forEach { l -> Chip(l.label, state.audioLanguage == l, OnDemand) { graph.store.update { it.copy(audioLanguage = l) } } }
+                    }
+                }
+                Section("Picture shape", OnDemand) {
+                    Text("For video that isn't the same shape as your screen, in both movies and live TV.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Video's own shape", !state.stretch, OnDemand) { graph.store.update { it.copy(stretch = false) } }
+                        Chip("Stretch to fill", state.stretch, OnDemand) { graph.store.update { it.copy(stretch = true) } }
+                    }
+                }
+                if (!LocalUiMode.current.isTv) Section("Miniplayer and background play", OnDemand) {
+                    val battery = rememberBatteryAccess()
+                    Text("Miniplayer: the video stays in a corner while you browse or use other apps.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Miniplayer on", state.miniPlayer, OnDemand) { graph.store.update { it.copy(miniPlayer = true) } }
+                        Chip("Miniplayer off", !state.miniPlayer, OnDemand) { graph.store.update { it.copy(miniPlayer = false) } }
+                    }
+                    Text("Background play: the sound carries on when you turn off the screen. With the miniplayer off, it also carries on after you leave the app.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Background on", state.backgroundPlay, OnDemand) {
+                            graph.store.update { it.copy(backgroundPlay = true) }
+                            if (!battery.allowed) battery.ask()
+                        }
+                        Chip("Background off", !state.backgroundPlay, OnDemand) { graph.store.update { it.copy(backgroundPlay = false) } }
+                    }
+                    if (state.backgroundPlay) {
+                        if (battery.allowed) Hint("Battery: Tandem is allowed to keep playing while the phone sleeps.")
+                        else {
+                            Hint("Your phone may stop the sound while it sleeps, to save battery. Allowing Tandem to run unrestricted prevents that. Everything else works without it.")
+                            ActionButton("Allow playing while asleep", battery.ask, focusKey = "battery")
+                        }
+                    }
+                }
+            }
+            SettingsGroup.DEVICES -> {
+                DevicesSection(nav)
+                UpdatesSection()
+            }
+        }
+    }
+    removing?.let { p ->
+        AppDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${p.name}?") },
+            text = { Text("Its sign-in, group settings and favourite channels are removed too.") },
+            confirmButton = { ActionButton("Remove", { removing = null; graph.store.removePlaylist(p.id) }) },
+            dismissButton = { ActionButton("Keep", { removing = null }) },
+        )
+    }
+}
+
+/** Adds a playlist, or changes the one with this [id]. */
+@Composable
+fun IptvLoginScreen(nav: Nav, id: String?) {
+    val saved = remember { graph.store.state.value.playlists.firstOrNull { it.id == id } }
+    val old = saved?.config
+    val actions = rememberActions()
+    var type by rememberSaveable { mutableStateOf(old?.type ?: IptvType.XTREAM) }
+    var name by rememberSaveable { mutableStateOf(saved?.name.orEmpty()) }
+    var server by rememberSaveable { mutableStateOf(old?.server.orEmpty()) }
+    var username by rememberSaveable { mutableStateOf(old?.username.orEmpty()) }
+    var password by remember { mutableStateOf(old?.password.orEmpty()) }
+    var showPassword by remember { mutableStateOf(false) }
+    var playlist by rememberSaveable { mutableStateOf(old?.playlistUrl.orEmpty()) }
+    var epg by rememberSaveable { mutableStateOf(old?.epgUrl.orEmpty()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        problem = when {
+            type == IptvType.XTREAM && (server.isBlank() || username.isBlank() || password.isBlank()) -> "Fill in the server, username and password."
+            type == IptvType.M3U && !playlist.trim().startsWith("http", true) -> "Enter the full playlist link, starting with http."
+            else -> null
+        }
+        if (problem != null) return
+        val config = if (type == IptvType.XTREAM) IptvConfig(type, server.trim(), username.trim(), password.trim())
+        else IptvConfig(type, playlistUrl = playlist.trim(), epgUrl = epg.trim())
+        val title = name.trim().ifEmpty { config.defaultName() }
+        actions.run("Loading channels…") {
+            val key = saved?.id ?: UUID.randomUUID().toString().take(8)
+            if (config != old) graph.iptv.connect(key, config)
+            if (saved != null) graph.store.updatePlaylist(key) { it.copy(name = title, config = config) }
+            else graph.store.update { it.copy(playlists = it.playlists + IptvPlaylist(key, title, config)) }
+            nav.back()
+            // A new service goes straight to its channels.
+            if (saved == null) {
+                while (nav.stack.isNotEmpty()) nav.back()
+                nav.tab = Tab.LIVE
+            }
+        }
+    }
+
+    Form(if (saved == null) "Add live TV" else "Edit ${saved.name}") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Username and password", type == IptvType.XTREAM, Live) { type = IptvType.XTREAM }
+            Chip("M3U link", type == IptvType.M3U, Live) { type = IptvType.M3U }
+        }
+        Field(name, { name = it }, "Name, such as Home or Sports (optional)")
+        if (type == IptvType.XTREAM) {
+            Text("Also called Xtream Codes login.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Field(server, { server = it }, "Server address", uri = true)
+            Field(username, { username = it }, "Username")
+            Field(password, { password = it }, "Password", secret = true, reveal = showPassword, onDone = ::submit)
+            ActionButton(
+                if (showPassword) "Hide password" else "Show password", { showPassword = !showPassword },
+                icon = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, focusKey = "show-password",
+            )
+        } else {
+            Field(playlist, { playlist = it }, "Playlist link", uri = true)
+            Field(epg, { epg = it }, "TV guide link (optional)", uri = true, onDone = ::submit)
+        }
+        problem?.let { Text(it, color = Live) }
+        ActionButton(if (saved == null) "Sign in" else "Save", ::submit, accent = Color(0xFFA8432A))
+    }
+}
+@Composable
+private fun Form(title: String, content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), Arrangement.spacedBy(12.dp)) {
+        Heading(title)
+        content()
+    }

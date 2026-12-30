@@ -1,0 +1,381 @@
+package app.tandem.player.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import android.util.Log
+import app.tandem.player.addons.Meta
+import app.tandem.player.playback.AudioLanguage
+import app.tandem.player.playback.EngineKind
+import app.tandem.player.ui.today
+import app.tandem.player.ui.withShowTick
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+@Serializable
+enum class IptvType { XTREAM, M3U }
+
+@Serializable
+data class IptvConfig(
+    val type: IptvType,
+    val server: String = "",
+    val username: String = "",
+    val password: String = "",
+    val playlistUrl: String = "",
+    val epgUrl: String = "",
+)
+
+@Serializable
+enum class GroupSort(val label: String) { SERVICE("Per the service"), NAME("A to Z"), MANUAL("Manual") }
+
+/** One IPTV service, and how the person wants its groups shown. */
+@Serializable
+data class IptvPlaylist(
+    val id: String,
+    val name: String,
+    val config: IptvConfig,
+    val hidden: Set<String> = emptySet(),
+    val sort: GroupSort = GroupSort.SERVICE,
+    val manual: List<String> = emptyList(),
+) {
+    /** Every group in the chosen order, given the order the service uses. */
+    fun arrange(groups: List<String>): List<String> = when (sort) {
+        GroupSort.SERVICE -> groups
+        GroupSort.NAME -> groups.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        // Groups the service added since then go last.
+        GroupSort.MANUAL -> groups.toSet().let { known -> manual.filter { it in known }.distinct() } + (groups - manual.toSet())
+    }
+
+    fun visible(groups: List<String>): List<String> = arrange(groups).filter { it !in hidden }
+}
+
+/** The orders favourite films and shows can be listed in. */
+@Serializable
+enum class TitleSort(val label: String) {
+    ADDED("Recently added"), OLDEST("First added"), NAME("A to Z"), NAME_REVERSE("Z to A"),
+    NEWEST("Newest release"), EARLIEST("Oldest release"), WATCHED("Recently watched"),
+}
+
+/** [titles] as saved, newest first, put in the chosen order. Ties and unknowns keep the saved order. */
+fun AppState.sorted(titles: List<SavedTitle>, sort: TitleSort): List<SavedTitle> {
+    fun year(t: SavedTitle) = t.year?.take(4)?.toIntOrNull()
+    val name = compareBy<SavedTitle, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+    return when (sort) {
+        TitleSort.ADDED -> titles
+        TitleSort.OLDEST -> titles.reversed()
+        TitleSort.NAME -> titles.sortedWith(name)
+        TitleSort.NAME_REVERSE -> titles.sortedWith(name.reversed())
+        TitleSort.NEWEST -> titles.sortedByDescending { year(it) ?: 0 }
+        TitleSort.EARLIEST -> titles.sortedBy { year(it) ?: Int.MAX_VALUE }
+        TitleSort.WATCHED -> {
+            val played = progress.groupBy { it.metaId }.mapValues { (_, same) -> same.maxOf { it.updatedAt } }
+            titles.sortedByDescending { maxOf(played[it.id] ?: 0, marks[it.id]?.takeIf { m -> m.watched }?.at ?: 0) }
+        }
+    }
+}
+
+/** A film or show the person marked as a favourite. */
+@Serializable
+data class SavedTitle(val id: String, val type: String, val name: String, val poster: String? = null, val year: String? = null)
+
+@Serializable
+data class Progress(
+    /** Video id: an IMDb id, or "tt123:1:2" for an episode. */
+    val key: String,
+    val title: String,
+    val subtitle: String = "",
+    val poster: String? = null,
+    val type: String = "",
+    val metaId: String = "",
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val updatedAt: Long = 0,
+    /** The stream that was played, so Continue watching can go back into it. */
+    val source: StreamRef? = null,
+    /** The audio track the person picked, by name. */
+    val audio: String? = null,
+) {
+    val fraction: Float
+        get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val finished: Boolean get() = fraction > 0.93f
+}
+
+/** Enough to find a stream again. Its link isn't kept, since links expire and can hold private details. */
+@Serializable
+data class StreamRef(val addon: String, val name: String, val description: String = "", val bingeGroup: String? = null)
+
+/** The audio picked for this video, or else last picked for another episode of the same show. */
+fun AppState.pickedAudio(key: String, metaId: String): String? =
+    (progress.firstOrNull { it.key == key && it.audio != null } ?: progress.firstOrNull { it.metaId == metaId && it.audio != null })?.audio
+
+/** Watched or not, set by finishing a video or by hand. [at] decides between this and older progress or marks. */
+@Serializable
+data class Mark(val watched: Boolean, val at: Long)
+
+/** What to show for a video: whether it has been watched, and where to pick it up. */
+data class WatchState(val watched: Boolean, val resume: Progress?)
+
+/** Progress from before the person's latest mark no longer counts. */
+fun watchState(progress: Progress?, mark: Mark?): WatchState {
+    val current = progress?.takeIf { mark == null || it.updatedAt > mark.at }
+    return WatchState(
+        watched = mark?.watched == true || current?.finished == true,
+        resume = current?.takeIf { !it.finished && it.positionMs > 30_000 },
+    )
+}
+
+fun AppState.watch(key: String): WatchState = watchState(progress.firstOrNull { it.key == key }, marks[key])
+
+fun AppState.withProgress(p: Progress): AppState = copy(
+    progress = (listOf(p) + progress.filter { it.key != p.key }).take(200),
+    // Kept apart from progress, which only holds the latest 200.
+    marks = if (p.finished) marks + (p.key to Mark(true, p.updatedAt)) else marks,
+)
+
+fun AppState.withWatched(keys: List<String>, watched: Boolean, now: Long): AppState = copy(
+    progress = progress.filter { it.key !in keys },
+    marks = marks + keys.associateWith { Mark(watched, now) },
+)
+
+@Serializable
+data class AppState(
+    val playlists: List<IptvPlaylist> = emptyList(),
+    /** Favourite channels in the person's order. Channel ids start with their playlist's id. */
+    val channels: List<String> = emptyList(),
+    /** Favourite films and shows, newest first. */
+    val titles: List<SavedTitle> = emptyList(),
+    /** The channels watched last, newest first. */
+    val recent: List<String> = emptyList(),
+    /** Add-on links, most important first. */
+    val addons: List<String> = emptyList(),
+    /** Catalogues that stay off Home, as [app.tandem.player.addons.Addon.shownOnHome] reads them. */
+    val offHome: Set<String> = emptySet(),
+    val progress: List<Progress> = emptyList(),
+    /** By video id, as in [Progress.key]. Combined between devices like the history, newest first. */
+    val marks: Map<String, Mark> = emptyMap(),
+    val autoplayNext: Boolean = true,
+    /** Read-only GitHub token for update checks, needed while the repository is private. */
+    val githubToken: String? = null,
+    /** When each synced part last changed, by [Section] name. */
+    val changed: Map<String, Long> = emptyMap(),
+    // The rest belongs to this device and is never sent.
+    val engine: EngineKind = EngineKind.VLC,
+    /** Phones only: keeps the video in a corner after leaving the player, or the app. */
+    val miniPlayer: Boolean = true,
+    /**
+     * Phones only: keeps the sound going with the screen off. Without [miniPlayer], also after leaving
+     * the app.
+     */
+    val backgroundPlay: Boolean = false,
+    /** Fills the whole screen, even if that changes the picture's shape. */
+    val stretch: Boolean = false,
+    /** How often channel lists are fetched again while the app is open. Zero turns that off. */
+    val refreshMinutes: Int = 30,
+    /** Fetch them when the app is opened again, even if it was still in memory. */
+    val refreshOnOpen: Boolean = true,
+    /** Wait for a full-screen player to close before refreshing. */
+    val holdRefresh: Boolean = true,
+    /** The order of favourite films and shows in the library. */
+    val titleSort: TitleSort = TitleSort.ADDED,
+    val audioLanguage: AudioLanguage = AudioLanguage.ENGLISH,
+    val sync: SyncState = SyncState(),
+    // Only read from saves made before 0.4, by [migrate].
+    val iptv: IptvConfig? = null,
+    val favourites: Set<String> = emptySet(),
+)
+
+@Serializable
+data class SyncState(
+    val id: String = "",
+    /** On a TV: the secret in its pairing code. */
+    val key: String = "",
+    /** On a TV: whether a phone has paired. */
+    val paired: Boolean = false,
+    /** On a phone: the TVs it sends to. */
+    val peers: List<Peer> = emptyList(),
+)
+
+@Serializable
+data class Peer(val id: String, val name: String, val key: String, val host: String, val port: Int)
+
+/** The parts that sync between devices, each on its own so a change to one never undoes another. */
+enum class Section(val read: (AppState) -> Any?, val copy: (from: AppState, to: AppState) -> AppState) {
+    PLAYLISTS({ it.playlists }, { f, t -> t.copy(playlists = f.playlists) }),
+    CHANNELS({ it.channels }, { f, t -> t.copy(channels = f.channels) }),
+    TITLES({ it.titles }, { f, t -> t.copy(titles = f.titles) }),
+    RECENT({ it.recent }, { f, t -> t.copy(recent = f.recent) }),
+    ADDONS({ it.addons to it.offHome }, { f, t -> t.copy(addons = f.addons, offHome = f.offHome) }),
+    PREFERENCES({ it.autoplayNext }, { f, t -> t.copy(autoplayNext = f.autoplayNext) }),
+    UPDATES({ it.githubToken }, { f, t -> t.copy(githubToken = f.githubToken) }),
+}
+
+/**
+ * Brings a save from 0.3 up to date. Both of someone's devices do this separately, so the result has
+ * to be the same on each: hence the fixed playlist id and the kept times.
+ */
+fun migrate(s: AppState): AppState {
+    var out = s.copy(progress = s.progress.filter { it.type != "library" }, iptv = null, favourites = emptySet())
+    if (s.iptv != null && s.playlists.isEmpty()) out = out.copy(
+        playlists = listOf(IptvPlaylist("main", s.iptv.defaultName(), s.iptv)),
+        channels = s.favourites.map { "main/$it" },
+        changed = out.changed + ("PLAYLISTS" to (s.changed["IPTV"] ?: 1L)) + ("CHANNELS" to (s.changed["FAVOURITES"] ?: 1L)),
+    )
+    // Videos finished before marks existed.
+    out = out.copy(marks = out.progress.filter { it.finished && it.key !in out.marks }.associate { it.key to Mark(true, it.updatedAt) } + out.marks)
+    // A device still on 0.3 would take a time without its data to mean "signed out".
+    val current = Section.entries.map { it.name }
+    return out.copy(changed = out.changed.filterKeys { it in current })
+}
+
+fun IptvConfig.defaultName(): String =
+    (if (type == IptvType.XTREAM) server else playlistUrl).substringAfter("://").substringBefore('/').substringBefore(':').ifBlank { "Live TV" }
+
+fun stamp(old: AppState, new: AppState, now: Long): AppState {
+    val touched = Section.entries.filter { it.read(old) != it.read(new) }
+    return if (touched.isEmpty()) new else new.copy(changed = new.changed + touched.associate { it.name to now })
+}
+
+/** The newest version of each part wins, and watch history is combined. [theirsWinTies] settles equal times. */
+fun merge(mine: AppState, theirs: AppState, theirsWinTies: Boolean): AppState {
+    var out = mine
+    for (s in Section.entries) {
+        val t = theirs.changed[s.name] ?: 0
+        val m = mine.changed[s.name] ?: 0
+        if (t > m || theirsWinTies && t > 0 && t == m) out = s.copy(theirs, out).let { it.copy(changed = it.changed + (s.name to t)) }
+    }
+    val progress = (mine.progress + theirs.progress).filter { it.type != "library" }.groupBy { it.key }.map { (_, same) -> same.maxBy { it.updatedAt } }
+        .sortedByDescending { it.updatedAt }.take(200)
+    val marks = mine.marks.toMutableMap()
+    for ((key, t) in theirs.marks) {
+        val m = marks[key]
+        if (m == null || t.at > m.at || theirsWinTies && t.at == m.at) marks[key] = t
+    }
+    return out.copy(progress = progress, marks = marks)
+}
+
+/** What is sent: everything except what belongs to one device. */
+fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH)
+
+/**
+ * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in
+ * the Android Keystore, so passwords and tokens are never on disk in the clear.
+ */
+class Store(context: Context) {
+    private val file = AtomicFile(File(context.filesDir, "state.bin"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private var unreadable = false
+    private val _state = MutableStateFlow(prepare(read()))
+    val state: StateFlow<AppState> = _state.asStateFlow()
+
+    init {
+        // The first value is written too, so what an update no longer uses, such as old sign-ins, is erased.
+        scope.launch { _state.drop(if (unreadable) 1 else 0).collect { write(it) } }
+    }
+
+    fun update(change: (AppState) -> AppState) = _state.update { old -> stamp(old, change(old), System.currentTimeMillis()) }
+
+    /** Takes in another device's state and returns the result. */
+    fun mergeIn(theirs: AppState, theirsWinTies: Boolean): AppState = _state.updateAndGet { merge(it, theirs, theirsWinTies) }
+
+    fun saveProgress(p: Progress) = update { it.withProgress(p) }
+
+    fun setWatched(keys: List<String>, watched: Boolean) = update { it.withWatched(keys, watched, System.currentTimeMillis()) }
+
+    fun tickShow(meta: Meta) = update { it.withShowTick(meta, today(), System.currentTimeMillis()) }
+
+    fun toggleChannel(id: String) = update { s -> s.copy(channels = if (id in s.channels) s.channels - id else s.channels + id) }
+
+    fun toggleTitle(t: SavedTitle) = update { s ->
+        s.copy(titles = if (s.titles.any { it.id == t.id }) s.titles.filter { it.id != t.id } else listOf(t) + s.titles)
+    }
+
+    fun watched(channelId: String) = update { s -> s.copy(recent = (listOf(channelId) + (s.recent - channelId)).take(5)) }
+
+    fun updatePlaylist(id: String, change: (IptvPlaylist) -> IptvPlaylist) = update { s ->
+        s.copy(playlists = s.playlists.map { if (it.id == id) change(it) else it })
+    }
+
+    fun removePlaylist(id: String) = update { s ->
+        fun List<String>.rest() = filter { !it.startsWith("$id/") }
+        s.copy(playlists = s.playlists.filter { it.id != id }, channels = s.channels.rest(), recent = s.recent.rest())
+    }
+
+    /** Gives this device an identity, and dates what was set up before syncing existed. */
+    private fun prepare(saved: AppState): AppState {
+        val s = migrate(saved)
+        val empty = AppState()
+        val undated = Section.entries.filter { it.name !in s.changed && it.read(s) != it.read(empty) }
+        val sync = if (s.sync.id.isNotEmpty()) s.sync else s.sync.copy(id = java.util.UUID.randomUUID().toString().take(8))
+        return s.copy(changed = s.changed + undated.associate { it.name to 1L }, sync = sync)
+    }
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(
+                    ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build()
+            )
+            generateKey()
+        }
+    }
+
+    private fun read(): AppState {
+        if (!file.baseFile.exists()) return AppState()
+        return runCatching {
+            val bytes = file.readFully()
+            val cipher = Cipher.getInstance(TRANSFORM)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_SIZE))
+            val plain = cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE)
+            json.decodeFromString<AppState>(plain.decodeToString())
+        }.getOrElse {
+            Log.w("Store", "Saved state could not be read; starting fresh", it)
+            unreadable = true
+            AppState()
+        }
+    }
+
+    private fun write(s: AppState) {
+        var out: java.io.FileOutputStream? = null
+        try {
+            val cipher = Cipher.getInstance(TRANSFORM)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val data = cipher.doFinal(json.encodeToString(s).encodeToByteArray())
+            out = file.startWrite()
+            out.write(cipher.iv)
+            out.write(data)
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            out?.let { file.failWrite(it) }
+            Log.e("Store", "Could not save state", e)
+        }
+    }
+
+    private companion object {
+        const val ALIAS = "tandem_state"
+        const val TRANSFORM = "AES/GCM/NoPadding"
+        const val IV_SIZE = 12
+    }
+}

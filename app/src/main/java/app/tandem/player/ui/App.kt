@@ -1,0 +1,289 @@
+package app.tandem.player.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.tandem.player.addons.AddonStream
+import app.tandem.player.addons.Episode
+import app.tandem.player.addons.Meta
+import app.tandem.player.addons.Subtitle
+import app.tandem.player.iptv.Channel
+
+enum class Tab(val label: String, val icon: ImageVector, val accent: Color) {
+    HOME("Home", Icons.Filled.Home, Color.White),
+    LIVE("Live TV", Icons.Filled.LiveTv, Live),
+    BROWSE("Movies & TV", Icons.Filled.Movie, OnDemand),
+    LIBRARY("Library", Icons.Filled.Star, OnDemand),
+    SETTINGS("Settings", Icons.Filled.Settings, Color.White),
+}
+
+data class VodRequest(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val poster: String?,
+    val type: String,
+    val metaId: String,
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val subtitles: List<Subtitle> = emptyList(),
+    /** What this came from, so the player can work out what follows. */
+    val meta: Meta? = null,
+    val episode: Episode? = null,
+    val stream: AddonStream? = null,
+)
+
+sealed class Screen(val key: String) {
+    class Details(val type: String, val id: String) : Screen("details/$type/$id")
+    class Streams(val meta: Meta, val episode: Episode?) : Screen("streams/${episode?.id ?: meta.id}")
+    class Vod(request: VodRequest) : Screen("vod/${request.key}") {
+        /** Changes in place when the next episode starts while the app is in the background. */
+        var request by mutableStateOf(request)
+    }
+    class LivePlayer(val channels: List<Channel>, val start: Int) : Screen("live")
+    /** Adds a playlist, or edits the one with this id. */
+    class IptvLogin(val id: String?) : Screen("iptv/$id")
+    class Groups(val playlistId: String) : Screen("groups/$playlistId")
+    data object ChannelOrder : Screen("channel-order")
+    class HomeRows(val addon: String) : Screen("home-rows/$addon")
+    data object Pair : Screen("pair")
+    data object AddonWeb : Screen("addon-web")
+    class SettingsPage(val group: SettingsGroup) : Screen("settings/${group.name}")
+}
+
+class Nav {
+    var tab by mutableStateOf(Tab.HOME)
+    val stack = mutableStateListOf<Screen>()
+    val focus = HashMap<String, String>()
+    val pages = HashMap<String, PagedTitles>()
+    /** The episode to offer after a finished one, by the finished one's id. Kept so Home doesn't jump. */
+    val nextUp = mutableStateMapOf<String, Episode>()
+    var returning = false
+        private set
+    /** Screens whose saved state should be thrown away. */
+    val dropped = ArrayList<String>()
+
+    /** A player shrunk to the corner while the person looks around. */
+    var mini by mutableStateOf<Screen?>(null)
+    /** How far it has been dragged from its corner, in pixels. */
+    var miniOffset by mutableStateOf(Offset.Zero)
+    /** Whether the app is in its picture-in-picture window. */
+    var inPip by mutableStateOf(false)
+
+    /** Leaves a player with Back, shrinking it to the corner if [dock]. */
+    fun exitPlayer(dock: Boolean) {
+        val s = stack.lastOrNull()
+        if (dock && (s is Screen.Vod || s is Screen.LivePlayer)) mini = s
+        if (s is Screen.Vod) leavePlayer() else back()
+    }
+
+    fun expand() {
+        val s = mini ?: return
+        mini = null
+        stack += s
+    }
+
+    fun open(s: Screen) {
+        // Only one thing plays at a time.
+        if (s is Screen.Vod || s is Screen.LivePlayer) mini = null
+        focus.remove(s.key)
+        stack += s
+    }
+
+    /** Swaps the current screen, so going back skips it. */
+    fun replace(s: Screen) {
+        stack.removeAt(stack.lastIndex)
+        open(s)
+    }
+
+    fun back() {
+        if (stack.isEmpty()) return
+        dropped += stack.removeAt(stack.lastIndex).key
+        returning = true
+    }
+
+    /** Goes from the player to the page of the show or film, past the list of streams. */
+    fun leavePlayer() {
+        while (stack.lastOrNull() is Screen.Vod || stack.lastOrNull() is Screen.Streams) dropped += stack.removeAt(stack.lastIndex).key
+        returning = true
+    }
+
+    /** The screen placing its first focus. Any key press ends that. */
+    var screenFocus: ScreenFocus? = null
+
+    /** Gets every remote or keyboard key before the focused item does. True means it was used. */
+    var keys: ((android.view.KeyEvent) -> Boolean)? = null
+
+    @Composable
+    fun CaptureKeys(onKey: (android.view.KeyEvent) -> Boolean) {
+        val current by rememberUpdatedState(onKey)
+        DisposableEffect(Unit) {
+            val mine: (android.view.KeyEvent) -> Boolean = { current(it) }
+            keys = mine
+            onDispose { if (keys === mine) keys = null }
+        }
+    }
+
+    /** Leaves the player for the next episode, so that going back leads to that one and not the last. */
+    fun advance(meta: Meta, episode: Episode, request: VodRequest?) {
+        // A small player changes episode where it is, without moving what's behind it.
+        if (mini != null) {
+            request?.let { mini = Screen.Vod(it) }
+            return
+        }
+        if (inPip && request == null) return
+        while (stack.lastOrNull() is Screen.Vod || stack.lastOrNull() is Screen.Streams) dropped += stack.removeAt(stack.lastIndex).key
+        (stack.lastOrNull() as? Screen.Details)?.let { dropped += it.key; focus.remove(it.key) }
+        open(Screen.Streams(meta, episode))
+        request?.let { open(Screen.Vod(it)) }
+    }
+
+    /** Goes to one group of settings, with Back leading to the rest of them. */
+    fun openSettings(group: SettingsGroup) {
+        while (stack.isNotEmpty()) back()
+        select(Tab.SETTINGS)
+        open(Screen.SettingsPage(group))
+    }
+
+    fun select(t: Tab) {
+        returning = false
+        tab = t
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
+    val mode = UiMode(isTv, isTv || LocalConfiguration.current.screenWidthDp >= 720)
+    val holder = rememberSaveableStateHolder()
+    val top = nav.stack.lastOrNull()
+    val key = top?.key ?: "tab/${nav.tab}"
+    nav.dropped.forEach(holder::removeState)
+    nav.dropped.clear()
+    val focus = remember(key) { ScreenFocus(nav.focus, key, pending = top != null || nav.returning).also { nav.screenFocus = it } }
+
+    BackHandler(top != null) { nav.back() }
+    BackHandler(top == null && nav.tab != Tab.HOME) { nav.select(Tab.HOME) }
+
+    CompositionLocalProvider(
+        LocalUiMode provides mode,
+        LocalScreenFocus provides focus,
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+    ) {
+        Box(Modifier.fillMaxSize().background(Ink)) {
+            val content: @Composable () -> Unit = {
+                holder.SaveableStateProvider(key) {
+                    when (top) {
+                        null -> when (nav.tab) {
+                            Tab.HOME -> HomeScreen(nav)
+                            Tab.LIVE -> LiveScreen(nav)
+                            Tab.BROWSE -> BrowseScreen(nav)
+                            Tab.LIBRARY -> LibraryScreen(nav)
+                            Tab.SETTINGS -> SettingsScreen(nav)
+                        }
+                        is Screen.Details -> DetailsScreen(nav, top.type, top.id)
+                        is Screen.Streams -> StreamsScreen(nav, top.meta, top.episode)
+                        // Drawn by PlayerLayer, so that shrinking one doesn't restart it.
+                        is Screen.Vod, is Screen.LivePlayer -> Unit
+                        is Screen.IptvLogin -> IptvLoginScreen(nav, top.id)
+                        is Screen.Groups -> GroupsScreen(nav, top.playlistId)
+                        Screen.ChannelOrder -> ChannelOrderScreen(nav)
+                        is Screen.HomeRows -> HomeRowsScreen(top.addon)
+                        Screen.Pair -> PairScreen(nav)
+                        Screen.AddonWeb -> AddonWebScreen(nav)
+                        is Screen.SettingsPage -> SettingsPageScreen(nav, top.group)
+                    }
+                }
+            }
+            // Waits while something is playing.
+            val playerOnTop = top.takeIf { it is Screen.Vod || it is Screen.LivePlayer }
+            if (playerOnTop == null && nav.mini == null) UpdatePrompt()
+            when {
+                playerOnTop != null -> Unit
+                top != null -> Box(Modifier.safeDrawingPadding().tvMargin(isTv)) { content() }
+                mode.wide -> Row(Modifier.safeDrawingPadding().tvMargin(isTv)) {
+                    Rail(nav)
+                    Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+                }
+                else -> Column(Modifier.imePadding()) {
+                    Box(Modifier.weight(1f).safeDrawingPaddingTop()) { content() }
+                    if (!WindowInsets.isImeVisible) NavigationBar(containerColor = Panel) {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(
+                                // "Movies & TV" doesn't fit in an equal share of a phone's width.
+                                modifier = Modifier.weight(if (t == Tab.BROWSE) 1.4f else 1f),
+                                selected = nav.tab == t,
+                                onClick = { nav.select(t) },
+                                icon = { Icon(t.icon, null, tint = if (nav.tab == t) t.accent else Muted) },
+                                label = { Text(t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                }
+            }
+            (playerOnTop ?: nav.mini)?.let { PlayerLayer(nav, it, docked = playerOnTop == null) }
+        }
+    }
+}
+
+@Composable
+private fun Rail(nav: Nav) =
+    Column(Modifier.width(92.dp).fillMaxHeight().padding(end = 8.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+        Tab.entries.forEach { t ->
+            val on = nav.tab == t
+            FocusCard({ nav.select(t) }, Modifier.fillMaxWidth(), color = if (on) Panel else Color.Transparent, grow = false) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                    Icon(t.icon, null, Modifier.size(24.dp), if (on) t.accent else Muted)
+                    Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = if (on) Color.White else Muted)
+                }
+            }
+        }
+    }
+
+// TVs can crop the picture's edges, so keep content clear of them.
+private fun Modifier.tvMargin(isTv: Boolean) = if (isTv) padding(horizontal = 32.dp, vertical = 18.dp) else this

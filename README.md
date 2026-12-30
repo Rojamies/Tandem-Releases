@@ -72,6 +72,22 @@ Issues are public, so never include IPTV sign-ins, server addresses, add-on link
 Tandem is not registered with Google. Once Google enforces developer verification where you live, installing or
 updating it needs Android's "advanced flow" turned on, or ADB from a computer.
 
+## Build
+
+Needs JDK 17 and the Android SDK (platform 35). Point `local.properties` at the SDK, then:
+
+```
+./gradlew testDebugUnitTest assembleRelease
+```
+
+To sign the APK, add a `keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`
+for your own key. Without it the APK is unsigned.
+
+## License
+
+Copyright (C) 2026 Rojamies. Tandem is free software under the GNU General Public License, version 3. See
+[LICENSE](LICENSE). It comes with no warranty.
+
 ## Third-party software
 
 Uses [libVLC](https://code.videolan.org/videolan/libvlc-android) (LGPL 2.1 or later), unmodified.
