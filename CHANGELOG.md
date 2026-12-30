@@ -1,0 +1,49 @@
+# Changelog
+
+What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
+
+## 0.5.3 (December 30, 2026)
+- TV: add add-ons from any phone or computer browser. Choose Settings > Movies & TV > Add from a phone or computer.
+- Updates no longer need a sign-in token.
+
+## 0.5.2 (December 30, 2026)
+- Channel lists, including event channels, refresh by themselves. Choose how often in Settings.
+- Settings are grouped into Live TV, Movies & TV, Playback, and Devices & updates.
+- Sort favourite movies and shows.
+- Choose your audio language. A track you pick yourself is remembered.
+- Continue watching goes straight back into your stream. Hold a card for more options.
+- Phones: drag the miniplayer, and use it together with screen-off audio.
+- Phones: pause and resume from your headset.
+- Phones: an optional battery permission helps audio continue while asleep.
+
+## 0.5.1 (December 30, 2026)
+- Continue watching offers the next episode after you finish one.
+- A show gets a tick once every released episode is watched.
+- Picture shape: keep the video's own shape, or stretch to fill the screen.
+- Phones: with background play on, the next episode starts with the screen off.
+- A dropped live channel reconnects more reliably.
+- The Movies & TV button shows in full, and channel cards stay one size while the guide loads.
+
+## 0.5.0 (December 30, 2026)
+- Watch progress and ticks. Hold a movie, episode or season to mark it watched or unwatched.
+- Phones: miniplayer and background play.
+- Phones: swipe sideways to move between tabs and seasons.
+
+## 0.4.1 (December 29, 2026)
+- Tandem asks to install an update when one is ready.
+- Choose which add-on rows show on Home.
+
+## 0.4.0 (December 29, 2026)
+- Library of favourite movies, shows and channels.
+- Several IPTV services, each with its own name, with groups you can hide and sort.
+- Change the order of add-ons, and see their catalogues as rows on Home.
+- Home shows the last five channels you watched.
+- Built-in TorBox and Real-Debrid sign-in was removed. Set them up in a stream add-on instead.
+
+## 0.3.2 (December 29, 2026)
+- Pair a TV with a phone to keep them in step.
+- In-app updates.
+- A new video player for movies and shows, and automatic next episode.
+
+## 0.1.0 (December 29, 2026)
+- First version: live TV and on-demand video for phones and Android TV.

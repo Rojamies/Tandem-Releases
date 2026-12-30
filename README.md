@@ -5,7 +5,7 @@ One download covers them all and picks the right layout when it starts.
 
 Tandem comes with no channels, streams or stream-finding add-ons. You connect services you have the right to use.
 
-**[Download the latest version](../../releases/latest)**
+**[Download the latest version](../../releases/latest)** · [What's new](CHANGELOG.md)
 
 ## Features
 
