@@ -1,15 +1,17 @@
 package app.tandem.player.ui
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
@@ -29,10 +31,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.tandem.player.data.WatchState
 import app.tandem.player.data.watch
 import app.tandem.player.graph
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class Choice(val label: String, val run: () -> Unit)
 
@@ -91,7 +97,26 @@ fun TitlePoster(
     var menu by remember { mutableStateOf(false) }
     PosterCard(
         name, year, poster, key, onClick, modifier, watch?.resume?.fraction,
-        watched = ticked, onLongClick = watch?.let { { menu = true } },
+        watched = ticked, onLongClick = if (watch != null || type == "series") ({ menu = true }) else null,
     )
-    if (menu && watch != null) ChoiceMenu(name, watchChoices(watch, id)) { menu = false }
+    val context = LocalContext.current.applicationContext
+    if (menu) ChoiceMenu(name, watch?.let { watchChoices(it, id) } ?: listOf(
+        Choice(if (ticked) "Mark show as unwatched" else "Mark show as watched") { markShow(context, type, id, !ticked) },
+    )) { menu = false }
+}
+
+/** Marks every episode that is out, which takes the list of episodes from an add-on first. */
+private fun markShow(context: Context, type: String, id: String, watched: Boolean) {
+    graph.scope.launch(Dispatchers.Main) {
+        try {
+            val meta = graph.addons.meta(type, id)
+            val today = today()
+            val episodes = meta.episodes.filter { (!watched || it.season > 0) && (it.released == null || it.released <= today) }
+            graph.store.setWatched(episodes.map { it.id } + id, watched)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Toast.makeText(context, "Couldn't get the episode list.", Toast.LENGTH_SHORT).show()
+        }
+    }
 }

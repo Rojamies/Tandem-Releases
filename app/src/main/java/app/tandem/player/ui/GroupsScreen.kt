@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
@@ -21,7 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,7 +50,8 @@ fun GroupsScreen(nav: Nav, playlistId: String) {
         return
     }
     val counts = remember(live) { live.channels.groupingBy { it.group }.eachCount() }
-    val groups = remember(live, p.sort, p.manual) { p.arrange(live.groups) }
+    val groups = remember(live, p.sort, p.manual, p.groupNames) { p.arrange(live.groups) }
+    var renaming by remember { mutableStateOf<String?>(null) }
     fun change(edit: (app.tandem.player.data.IptvPlaylist) -> app.tandem.player.data.IptvPlaylist) = graph.store.updatePlaylist(playlistId, edit)
 
     ReorderList(
@@ -65,19 +70,26 @@ fun GroupsScreen(nav: Nav, playlistId: String) {
                     ActionButton("Show all", { change { it.copy(hidden = emptySet()) } })
                     ActionButton("Hide all", { change { it.copy(hidden = live.groups.toSet()) } })
                 }
-                Text("Select a group to show or hide it. ${groups.count { it !in p.hidden }} of ${groups.size} are shown. Favourites stay, even from hidden groups.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("Select a group to show or hide it. ${groups.count { it !in p.hidden }} of ${groups.size} are shown. Favourites stay, even from hidden groups. The buttons beside a group open its channels, or rename it.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         },
     ) { g ->
         val off = g in p.hidden
         FocusCard({ change { it.copy(hidden = if (off) it.hidden - g else it.hidden + g) } }, Modifier.weight(1f), color = if (off) Ink else Panel, focusKey = "group:$g", initial = g == groups.first(), grow = false) {
-            ShownRow(g, !off, Live) { Text("${counts[g] ?: 0}", color = Muted, style = MaterialTheme.typography.bodySmall) }
+            ShownRow(p.groupName(g), !off, Live) { Text("${counts[g] ?: 0}", color = Muted, style = MaterialTheme.typography.bodySmall) }
         }
+        IconAction(Icons.AutoMirrored.Filled.List, "Channels in ${p.groupName(g)}", focusKey = "channels:$g") { nav.open(Screen.GroupChannels(playlistId, g)) }
+        IconAction(Icons.Filled.Edit, "Rename ${p.groupName(g)}", focusKey = "rename:$g") { renaming = g }
+    }
+    renaming?.let { g ->
+        RenameDialog("Rename group", g, p.groupName(g), { name ->
+            change { it.copy(groupNames = if (name == null) it.groupNames - g else it.groupNames + (g to name)) }
+        }) { renaming = null }
     }
 }
 
 @Composable
-private fun ShownRow(name: String, shown: Boolean, accent: Color, end: @Composable () -> Unit = {}) =
+internal fun ShownRow(name: String, shown: Boolean, accent: Color, end: @Composable () -> Unit = {}) =
     Row(Modifier.padding(14.dp, 11.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Icon(if (shown) Icons.Filled.Visibility else Icons.Filled.VisibilityOff, if (shown) "Shown" else "Hidden", Modifier.size(22.dp), if (shown) accent else Muted)
         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, color = if (shown) Color.White else Muted)

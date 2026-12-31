@@ -54,11 +54,19 @@ data class IptvPlaylist(
     val hidden: Set<String> = emptySet(),
     val sort: GroupSort = GroupSort.SERVICE,
     val manual: List<String> = emptyList(),
+    /** Single channels that stay out of the lists, by channel id. */
+    val hiddenChannels: Set<String> = emptySet(),
+    /** The person's own names for groups, by the service's name for each. */
+    val groupNames: Map<String, String> = emptyMap(),
+    /** The person's own names for channels, by channel id. */
+    val channelNames: Map<String, String> = emptyMap(),
 ) {
+    fun groupName(group: String): String = groupNames[group] ?: group
+
     /** Every group in the chosen order, given the order the service uses. */
     fun arrange(groups: List<String>): List<String> = when (sort) {
         GroupSort.SERVICE -> groups
-        GroupSort.NAME -> groups.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        GroupSort.NAME -> groups.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, ::groupName))
         // Groups the service added since then go last.
         GroupSort.MANUAL -> groups.toSet().let { known -> manual.filter { it in known }.distinct() } + (groups - manual.toSet())
     }
@@ -211,6 +219,10 @@ data class AppState(
     /** TV: remote buttons that work while watching live TV. */
     val lastChannelButton: RemoteButton = RemoteButton.RIGHT,
     val recentButton: RemoteButton = RemoteButton.LEFT,
+    /** Seconds a live channel may stand still before it is loaded again. Zero turns that off. */
+    val reloadSeconds: Int = 5,
+    /** Picture size and rate of channels that have been watched here, by channel id. */
+    val specs: Map<String, String> = emptyMap(),
     val sync: SyncState = SyncState(),
     // Only read from saves made before 0.4, by [migrate].
     val iptv: IptvConfig? = null,
@@ -289,7 +301,8 @@ fun merge(mine: AppState, theirs: AppState, theirsWinTies: Boolean): AppState {
 /** What is sent: everything except what belongs to one device. */
 fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, liveEngine = EngineKind.EXO, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH,
     showVersion = true, showClock = false, clockSize = ClockSize.MEDIUM, clockPlace = ClockPlace.TOP_RIGHT, clockFade = ClockFade.NONE,
-    timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT)
+    timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT,
+    reloadSeconds = 5, specs = emptyMap())
 
 /**
  * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in
@@ -325,6 +338,13 @@ class Store(context: Context) {
     }
 
     fun watched(channelId: String) = update { s -> s.copy(recent = (listOf(channelId) + (s.recent - channelId)).take(6)) }
+
+    /** Keeps the newest 500, and doesn't forget a rate when only the size is known this time. */
+    fun noteSpec(channelId: String, spec: String) = update { s ->
+        val old = s.specs[channelId]
+        if (old == spec || old != null && old.startsWith("$spec ·")) s
+        else s.copy(specs = (s.specs - channelId + (channelId to spec)).entries.toList().takeLast(500).associate { it.key to it.value })
+    }
 
     fun updatePlaylist(id: String, change: (IptvPlaylist) -> IptvPlaylist) = update { s ->
         s.copy(playlists = s.playlists.map { if (it.id == id) change(it) else it })

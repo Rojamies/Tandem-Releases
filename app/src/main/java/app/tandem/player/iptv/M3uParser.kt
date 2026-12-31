@@ -12,6 +12,8 @@ data class Channel(
     val logo: String? = null,
     val epgId: String? = null,
     val headers: Map<String, String> = emptyMap(),
+    /** The service's own name, which [name] replaces if the person renamed the channel. */
+    val listed: String = name,
 ) {
     /** The playlist this came from, once [IptvRepository] has loaded it. */
     val playlist: String get() = id.substringBefore('/')

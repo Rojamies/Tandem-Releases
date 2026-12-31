@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -71,6 +72,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Live TV is always coral and on-demand is always teal, so the two halves stay easy to tell apart.
@@ -123,6 +125,15 @@ fun AppDialog(
     AlertDialog(onDismissRequest, confirmButton, dismissButton = dismissButton, title = title, text = text)
 }
 
+/** An OK press that may yet turn into a hold. */
+private class Hold {
+    var waiting: Job? = null
+    fun cancel() {
+        waiting?.cancel()
+        waiting = null
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FocusCard(
@@ -159,12 +170,18 @@ fun FocusCard(
         .clip(shape)
         .background(if (focused) PanelHigh else color)
         .border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
+    // A held OK is timed here: the built-in long press doesn't answer to a remote.
+    val scope = rememberCoroutineScope()
+    val hold = remember { Hold() }
+    val click by rememberUpdatedState(onClick)
+    val longClick by rememberUpdatedState(onLongClick)
     // The border and fill show focus on a TV.
     val indication = if (tv) null else LocalIndication.current
     val input = Modifier
             .focusRequester(requester)
             .onFocusChanged {
                 focused = it.isFocused
+                if (!it.isFocused) hold.cancel()
                 if (it.isFocused) {
                     screen.remember(focusKey)
                     onFocus()
@@ -174,8 +191,24 @@ fun FocusCard(
                 if (onLongClick == null) Modifier.clickable(null, indication, onClick = onClick)
                 else Modifier
                     .onPreviewKeyEvent { e ->
-                        if (e.key != Key.Menu) return@onPreviewKeyEvent false
-                        if (e.type == KeyEventType.KeyUp) onLongClick()
+                        if (e.key == Key.Menu) {
+                            if (e.type == KeyEventType.KeyUp) onLongClick()
+                            return@onPreviewKeyEvent true
+                        }
+                        if (!tv || e.key != Key.DirectionCenter && e.key != Key.Enter && e.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                        if (e.type == KeyEventType.KeyDown) {
+                            if (e.nativeKeyEvent.repeatCount == 0) {
+                                hold.cancel()
+                                hold.waiting = scope.launch {
+                                    delay(500)
+                                    hold.waiting = null
+                                    longClick?.invoke()
+                                }
+                            }
+                        } else if (hold.waiting != null) {
+                            hold.cancel()
+                            click()
+                        }
                         true
                     }
                     .combinedClickable(null, indication, onClick = onClick, onLongClick = onLongClick),

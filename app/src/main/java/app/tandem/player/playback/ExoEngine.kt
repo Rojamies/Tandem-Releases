@@ -124,6 +124,12 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
         when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null },
     ).joinToString(" · ")
 
+    override fun video(): VideoStats? {
+        val f = player.videoFormat ?: return null
+        val frames = player.videoDecoderCounters?.let { it.renderedOutputBufferCount + it.droppedBufferCount } ?: 0
+        return VideoStats(f.width, f.height, f.frameRate.coerceAtLeast(0f), frames)
+    }
+
     override val position: Long get() = player.currentPosition
     override val duration: Long get() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0
 
@@ -158,10 +164,6 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
     override fun selectSubtitle(id: String?) {
         if (id != null) pick(id)
         else player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-    }
-
-    override fun soundOnly(on: Boolean) {
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, on).build()
     }
 
     override fun release() = player.release()

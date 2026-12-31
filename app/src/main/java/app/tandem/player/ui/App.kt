@@ -108,6 +108,7 @@ sealed class Screen(val key: String) {
     /** Adds a playlist, or edits the one with this id. */
     class IptvLogin(val id: String?) : Screen("iptv/$id")
     class Groups(val playlistId: String) : Screen("groups/$playlistId")
+    class GroupChannels(val playlistId: String, val group: String) : Screen("group-channels/$playlistId/$group")
     data object ChannelOrder : Screen("channel-order")
     class HomeRows(val addon: String) : Screen("home-rows/$addon")
     data object Pair : Screen("pair")
@@ -144,7 +145,7 @@ class Nav {
     fun exitPlayer(dock: Boolean) {
         val s = stack.lastOrNull()
         // On a TV, a live channel carries on unheard from view while the guide is browsed.
-        val listen = isTv && s is Screen.LivePlayer && tab == Tab.LIVE && stack.size == 1
+        val listen = isTv && s is Screen.LivePlayer && tab == Tab.LIVE
         if (listen || dock && (s is Screen.Vod || s is Screen.LivePlayer)) mini = s
         if (s is Screen.Vod) leavePlayer() else back()
     }
@@ -270,6 +271,7 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                         is Screen.Vod, is Screen.LivePlayer -> Unit
                         is Screen.IptvLogin -> IptvLoginScreen(nav, top.id)
                         is Screen.Groups -> GroupsScreen(nav, top.playlistId)
+                        is Screen.GroupChannels -> GroupChannelsScreen(top.playlistId, top.group)
                         Screen.ChannelOrder -> ChannelOrderScreen(nav)
                         is Screen.HomeRows -> HomeRowsScreen(top.addon)
                         Screen.Pair -> PairScreen(nav)

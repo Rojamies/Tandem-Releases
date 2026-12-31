@@ -77,6 +77,16 @@ class VlcEngine(private val context: Context, private val live: Boolean = false)
         }
     }
 
+    override fun video(): VideoStats? {
+        if (released) return null
+        val v = player.currentVideoTrack ?: return null
+        val fps = if (v.frameRateNum > 0 && v.frameRateDen > 0) v.frameRateNum.toFloat() / v.frameRateDen else 0f
+        val media = player.media
+        val frames = media?.stats?.let { it.displayedPictures + it.lostPictures } ?: 0
+        media?.release()
+        return VideoStats(v.width, v.height, fps, frames)
+    }
+
     override val position: Long get() = if (ended) length else player.time.coerceAtLeast(0)
     override val duration: Long get() = length
 

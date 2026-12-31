@@ -24,6 +24,7 @@ class Graph(app: Application) {
 
     init {
         scope.launch { store.state.map { s -> s.playlists.map { it.id to it.config } }.distinctUntilChanged().collect { iptv.load(it) } }
+        scope.launch { store.state.map { s -> buildMap { s.playlists.forEach { putAll(it.channelNames) } } }.distinctUntilChanged().collect { iptv.rename(it) } }
         scope.launch { store.state.map { it.addons }.distinctUntilChanged().collectLatest { addons.load(it) } }
     }
 }

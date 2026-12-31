@@ -137,9 +137,35 @@ class MainActivity : ComponentActivity() {
         if (leftPipAt != 0L && SystemClock.elapsedRealtime() - leftPipAt < 1000) windowClosed()
     }
 
+    /** Whether Back is down while a channel is heard from the guide, and whether holding it has done its work. */
+    private var backDown = false
+    private var backHeld = false
+
+    /** While a TV plays a channel behind the guide, holding Back returns to it. A short press is Back as usual. */
+    private fun holdBack(event: KeyEvent): Boolean {
+        val first = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        if (first) {
+            backHeld = false
+            backDown = isTv && nav.mini is Screen.LivePlayer
+            return backDown
+        }
+        if (!backDown) return false
+        // Some remotes send no repeats, so the time it was down counts too.
+        if (!backHeld && event.eventTime - event.downTime >= 500 && nav.mini != null) {
+            backHeld = true
+            nav.expand()
+        }
+        if (event.action == KeyEvent.ACTION_UP) {
+            backDown = false
+            if (!backHeld && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
+        }
+        return true
+    }
+
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) nav.screenFocus?.claim()
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && holdBack(event)) return true
         return nav.keys?.invoke(event) == true || super.dispatchKeyEvent(event)
     }
 }

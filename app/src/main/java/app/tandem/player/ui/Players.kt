@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,6 +77,7 @@ import app.tandem.player.playback.EngineKind
 import app.tandem.player.playback.ExoEngine
 import app.tandem.player.playback.Source
 import app.tandem.player.playback.VlcEngine
+import app.tandem.player.playback.videoSpec
 import app.tandem.player.playback.vlcCanSend
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -229,6 +231,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     }
 
     var stopped by remember { mutableStateOf(false) }
+    // A TV's channel heard behind the guide is sound alone.
+    val unseen = isTv && docked
     DisposableEffect(engine) {
         // Stopping the player this one takes over from says nothing about this one.
         stopped = false
@@ -238,8 +242,6 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
         engine.onWanted = { playing = it }
         onDispose { engine.release() }
     }
-    // A TV's channel heard behind the guide is sound alone.
-    val unseen = isTv && docked
     LaunchedEffect(engine, unseen) { engine.soundOnly(unseen) }
     // Watches the values itself, so a dropped channel also reconnects while the app is in the background,
     // where nothing is redrawn.
@@ -271,6 +273,43 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     LaunchedEffect(engine) { snapshotFlow { engine.buffering to engine.playing }.collect { (waiting, on) -> buffering = waiting && !on } }
     // A sound format that this player can't decode here.
     LaunchedEffect(engine, engine.silent) { if (engine.silent) tryOther() }
+    // A channel that stands still while it should be playing is loaded again.
+    var played by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(engine, channel.id, attempt, rejoin) {
+        var last = engine.position
+        var moved = false
+        var still = 0
+        while (true) {
+            delay(1000)
+            val limit = graph.store.state.value.reloadSeconds
+            val now = engine.position
+            if (now != last && now > 0 && !engine.stalled) {
+                moved = true
+                played = channel.id
+            }
+            still = if ((now == last || engine.stalled) && playing && !stopped && error == null) still + 1 else 0
+            last = now
+            // One that hasn't started yet is given longer, and one that never has is left to fail by itself.
+            if (limit > 0 && (moved && still >= limit || !moved && played == channel.id && still >= maxOf(15, limit * 3))) {
+                buffering = true
+                rejoin++
+                return@LaunchedEffect
+            }
+        }
+    }
+    // Notes the picture's size and rate, shown on the channel's card from then on.
+    LaunchedEffect(engine, channel.id, unseen, buffering) {
+        if (!isTv || unseen || buffering) return@LaunchedEffect
+        delay(2000)
+        val first = engine.video() ?: return@LaunchedEffect
+        videoSpec(first.width, first.height, first.fps)?.let { graph.store.noteSpec(channel.id, it) }
+        if (first.fps > 0) return@LaunchedEffect
+        val from = System.nanoTime()
+        delay(6000)
+        val second = engine.video() ?: return@LaunchedEffect
+        val fps = (second.frames - first.frames) * 1e9f / (System.nanoTime() - from)
+        videoSpec(second.width, second.height, fps)?.let { graph.store.noteSpec(channel.id, it) }
+    }
     // Channels only passed on the way to another don't count as watched.
     LaunchedEffect(channel.id) {
         delay(3000)
@@ -322,6 +361,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     }
     val canDock = !isTv && state.miniPlayer && error == null
     BackHandler(!docked) { nav.exitPlayer(canDock) }
+    // On a TV, Back first puts the info card away.
+    BackHandler(!docked && isTv && visible && error == null && recents == null) { visible = false }
     BackHandler(!docked && recents != null) { closeRecents() }
     // Unused while the list of recent channels is open, so left alone by it.
     LaunchedEffect(recents != null, recentsAt) {
@@ -467,7 +508,8 @@ private fun RecentBar(channels: List<Channel>, modifier: Modifier, onPick: (Chan
 
 @Composable
 private fun LiveInfo(c: Channel, index: Int, total: Int, modifier: Modifier) {
-    val guide = rememberGuide(c)
+    val guide = rememberGuide(c, wait = 0)
+    val tv = LocalUiMode.current.isTv
     val now = System.currentTimeMillis()
     val time = rememberTimeFormat()
     val on = guide.firstOrNull { it.isOn(now) }
@@ -479,12 +521,16 @@ private fun LiveInfo(c: Channel, index: Int, total: Int, modifier: Modifier) {
         ChannelLogo(c, Modifier.size(84.dp, 56.dp))
         Column(Modifier.weight(1f), Arrangement.spacedBy(5.dp)) {
             Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (on != null) {
-                Text(on.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Bar((now - on.start).toFloat() / (on.stop - on.start), Live, Modifier.fillMaxWidth())
-            }
-            next?.let { Text("${time.format(java.util.Date(it.start))}  ${it.title}", color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            // Every line keeps its place, so nothing moves when the guide arrives.
+            Text(on?.title ?: " ", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (on != null) Bar((now - on.start).toFloat() / (on.stop - on.start), Live, Modifier.fillMaxWidth())
+            else Spacer(Modifier.height(4.dp))
+            Text(next?.let { "${time.format(java.util.Date(it.start))}  ${it.title}" } ?: " ", color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text("${index + 1} of $total", color = Muted, style = MaterialTheme.typography.bodySmall)
+        // A set width on a TV, so the rest doesn't shift when the picture's size becomes known.
+        Column(if (tv) Modifier.width(110.dp) else Modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (tv) graph.store.state.collectAsState().value.specs[c.id]?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall) }
+            Text("${index + 1} of $total", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

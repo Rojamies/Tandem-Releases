@@ -177,6 +177,12 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                         Chip("Refresh anyway", !state.holdRefresh, Live) { graph.store.update { it.copy(holdRefresh = false) } }
                     }
                 }
+                Section("Stuck channels", Live) {
+                    Hint("Loads a live channel again when it has stood still this long.")
+                    Choices("stall", listOf(3, 5, 10, 15, 0), state.reloadSeconds, { if (it == 0) "Off" else "$it seconds" }, Live) { v ->
+                        graph.store.update { it.copy(reloadSeconds = v) }
+                    }
+                }
                 if (LocalUiMode.current.isTv) Section("Remote buttons while watching", Live) {
                     Hint("These only work while live TV fills the screen. A button can do one of the two.")
                     Text("Last channel: swaps to the one you watched before")

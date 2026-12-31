@@ -37,7 +37,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,7 +70,7 @@ import kotlinx.coroutines.delay
 private const val ALL = "\u0000all"
 private const val FAVOURITES = "\u0000favourites"
 
-private fun groupLabel(g: String) = when (g) { ALL -> "All channels"; FAVOURITES -> "Favourites"; else -> g }
+private fun groupLabel(g: String, p: IptvPlaylist) = when (g) { ALL -> "All channels"; FAVOURITES -> "Favourites"; else -> p.groupName(g) }
 
 @Composable
 fun LiveScreen(nav: Nav) {
@@ -118,14 +117,20 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val wide = LocalUiMode.current.wide
     var picked by rememberSaveable { mutableStateOf(if (store.channels.any { it in live.byId }) FAVOURITES else ALL) }
     var query by rememberSaveable { mutableStateOf("") }
-    val groups = remember(live, playlist) { listOf(FAVOURITES, ALL) + playlist.visible(live.groups) }
+    val all = remember(live, playlist.hidden, playlist.hiddenChannels) {
+        live.channels.filter { it.group !in playlist.hidden && it.id !in playlist.hiddenChannels }
+    }
+    // A group whose channels are all hidden goes too.
+    val groups = remember(all, playlist) {
+        val used = all.mapTo(HashSet()) { it.group }
+        listOf(FAVOURITES, ALL) + playlist.visible(live.groups).filter { it in used }
+    }
     val group = picked.takeIf { it in groups } ?: ALL
-    val all = remember(live, playlist.hidden) { if (playlist.hidden.isEmpty()) live.channels else live.channels.filter { it.group !in playlist.hidden } }
     // Favourites are read when the list opens, so un-starring one doesn't make it vanish mid-browse.
     val channels = remember(all, group, query) {
         when {
             // Searching looks through everything that isn't hidden, not only the open group.
-            query.isNotBlank() -> all.filter { it.name.contains(query.trim(), true) }
+            query.isNotBlank() -> all.filter { it.name.contains(query.trim(), true) || it.listed.contains(query.trim(), true) }
             group == ALL -> all
             group == FAVOURITES -> graph.store.state.value.channels.mapNotNull(lives::channel)
             else -> all.filter { it.group == group }
@@ -161,8 +166,8 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
             if (group == FAVOURITES && query.isBlank() && channels.size > 1) item { Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) } }
             if (channels.isEmpty()) item {
                 Notice(
-                    if (query.isNotBlank()) "No channel matches" else if (group == FAVOURITES) "No favourites yet" else "Every group is hidden",
-                    if (query.isNotBlank()) "Try fewer letters." else if (group == FAVOURITES) "Use the star beside a channel to keep it here." else "Choose Edit groups to show some again.",
+                    if (query.isNotBlank()) "No channel matches" else if (group == FAVOURITES) "No favourites yet" else "Nothing to show",
+                    if (query.isNotBlank()) "Try fewer letters." else if (group == FAVOURITES) "Use the star beside a channel to keep it here." else "Choose Edit groups to show some channels again.",
                 )
             }
             itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
@@ -198,7 +203,7 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
             }
             items(groups) { g ->
                 FocusCard({ picked = g; query = ""; if (tv) chosenNow++ }, (if (g == group) Modifier.focusRequester(currentGroup) else Modifier).fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false) {
-                    Text(groupLabel(g), Modifier.padding(12.dp, 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(groupLabel(g, playlist), Modifier.padding(12.dp, 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -218,7 +223,7 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     } else Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(groups) { g -> Chip(groupLabel(g), g == group, Live) { picked = g; query = "" } }
+                items(groups) { g -> Chip(groupLabel(g, playlist), g == group, Live) { picked = g; query = "" } }
             }
             IconAction(Icons.Filled.Tune, "Edit groups") { nav.open(Screen.Groups(playlist.id)) }
         }
@@ -260,16 +265,22 @@ fun ChannelRow(
         }
     }
 }
-/** Waits a moment first, so fast scrolling doesn't request a guide for every row that passes. */
+/**
+ * A moment is waited first in lists, so fast scrolling doesn't request a guide for every row that passes.
+ * What is already known shows straight away.
+ */
 @Composable
-fun rememberGuide(c: Channel): List<Program> = produceState(emptyList<Program>(), c.id) {
-    value = emptyList()
-    delay(350)
-    while (true) {
-        value = graph.iptv.guide(c)
-        delay(60_000)
+fun rememberGuide(c: Channel, wait: Long = 350): List<Program> {
+    var guide by remember(c.id) { mutableStateOf(graph.iptv.cachedGuide(c)) }
+    LaunchedEffect(c.id) {
+        if (guide.isEmpty()) delay(wait)
+        while (true) {
+            guide = graph.iptv.guide(c)
+            delay(60_000)
+        }
     }
-}.value
+    return guide
+}
 
 @Composable
 fun ChannelLogo(c: Channel, modifier: Modifier) = Box(modifier, Alignment.Center) {

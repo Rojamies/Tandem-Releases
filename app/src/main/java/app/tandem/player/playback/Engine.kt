@@ -19,6 +19,25 @@ enum class EngineKind(val label: String) {
     val other get() = if (this == VLC) EXO else VLC
 }
 
+/** [fps] is zero if the stream doesn't say. [frames] counts those shown so far, to work it out from. */
+data class VideoStats(val width: Int, val height: Int, val fps: Float, val frames: Int)
+
+/** Such as "1080p · 60Hz", or without the rate while it isn't known. */
+fun videoSpec(width: Int, height: Int, fps: Float): String? {
+    if (width <= 0 || height <= 0) return null
+    val size = when {
+        width >= 3200 || height >= 1800 -> "4K"
+        width >= 1800 || height >= 1000 -> "1080p"
+        width >= 1200 || height >= 700 -> "720p"
+        height >= 540 -> "576p"
+        height >= 400 -> "480p"
+        else -> "${height}p"
+    }
+    // Measured rates come out a little off the standard ones.
+    val rate = listOf(24, 25, 30, 50, 60).minBy { kotlin.math.abs(it - fps) }.takeIf { fps > 0 && kotlin.math.abs(it - fps) <= it * 0.08f }
+    return if (rate == null) size else "$size · ${rate}Hz"
+}
+
 /** What the players need from a playback library, so their controls work with any of them. */
 abstract class Engine {
     var playing by mutableStateOf(false)
@@ -45,6 +64,8 @@ abstract class Engine {
     /** The picture's width over its height, or zero until it's known. */
     var aspect by mutableFloatStateOf(0f)
         protected set
+    /** The picture being shown, or null before there is one. */
+    open fun video(): VideoStats? = null
     /** It started, or started again. */
     var onReady: (() -> Unit)? = null
     /** It gave up. The reason is null when a live stream just ended. */

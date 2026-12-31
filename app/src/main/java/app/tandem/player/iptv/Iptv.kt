@@ -17,14 +17,20 @@ import app.tandem.player.data.int
 import app.tandem.player.data.long
 import app.tandem.player.data.obj
 import app.tandem.player.data.str
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -34,10 +40,6 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedInputStream
-import java.io.InputStream
-import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.GZIPInputStream
 
 private const val HOUR = 3_600_000L
 
@@ -254,6 +256,11 @@ sealed interface LiveState {
         /** In the service's order; groups it didn't list come last, as they first appear. */
         val groups: List<String> = channels.mapTo(LinkedHashSet()) { it.group }.let { used -> (serviceOrder.filter { it in used } + used).distinct() }
         val byId: Map<String, Channel> = channels.associateBy { it.id }
+
+        /** With the person's names in place of the service's. */
+        fun renamed(names: Map<String, String>): Ready =
+            if (names.keys.none { it in byId }) this
+            else Ready(channels.map { c -> names[c.id]?.let { c.copy(name = it) } ?: c }, groups)
     }
 }
 
@@ -271,8 +278,16 @@ class IptvRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<Map<String, LiveState>>(emptyMap())
+    private val names = MutableStateFlow<Map<String, String>>(emptyMap())
     /** By playlist id. */
-    val state: StateFlow<Map<String, LiveState>> = _state.asStateFlow()
+    val state: StateFlow<Map<String, LiveState>> = combine(_state, names) { lives, renames ->
+        if (renames.isEmpty()) lives else lives.mapValues { (_, l) -> if (l is LiveState.Ready) l.renamed(renames) else l }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** The person's own channel names, by channel id. */
+    fun rename(channels: Map<String, String>) {
+        names.value = channels
+    }
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private val guideCache = ConcurrentHashMap<String, Pair<Long, List<Program>>>()
@@ -357,6 +372,12 @@ class IptvRepository {
         entries.put(id, Entry(config).also { it.source = source })?.job?.cancel()
         guideCache.keys.removeAll { it.startsWith("$id/") }
         _state.update { it + (id to ready) }
+    }
+
+    /** What the guide last said, without waiting. Empty if it hasn't been asked. */
+    fun cachedGuide(channel: Channel): List<Program> {
+        val now = System.currentTimeMillis()
+        return guideCache[channel.id]?.second.orEmpty().filter { it.stop > now }
     }
 
     suspend fun guide(channel: Channel): List<Program> {
