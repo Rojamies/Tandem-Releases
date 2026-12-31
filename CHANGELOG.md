@@ -9,7 +9,7 @@ What changed in each version of Tandem, newest first. Download the latest from [
 - It replaces the search boxes on Live TV and Movies & TV.
 - It searches as soon as you pause typing, or when you press search on the keyboard. A button clears the box.
 - Pick a channel to play it, and channel up and down move through the channels found.
-- Press and hold a channel result to add it to Favorites, or remove it.
+- Press and hold a channel result to add it to Favourites, or remove it.
 - Movies and TV shows come from your add-on catalogs, and streams are only looked for when you press play. A title found by two add-ons is listed once.
 - Back from a result returns you to your search.
 - Channels are matched by name, including names you've changed. Hidden channels and groups stay out of results.
