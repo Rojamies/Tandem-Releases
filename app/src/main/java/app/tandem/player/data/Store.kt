@@ -223,6 +223,10 @@ data class AppState(
     val reloadSeconds: Int = 5,
     /** Picture size and rate of channels that have been watched here, by channel id. */
     val specs: Map<String, String> = emptyMap(),
+    /** What was last searched for on this device, newest first. */
+    val searches: List<String> = emptyList(),
+    /** Whether a TV offers to search by voice. */
+    val voiceSearch: Boolean = true,
     val sync: SyncState = SyncState(),
     // Only read from saves made before 0.4, by [migrate].
     val iptv: IptvConfig? = null,
@@ -299,10 +303,16 @@ fun merge(mine: AppState, theirs: AppState, theirsWinTies: Boolean): AppState {
 }
 
 /** What is sent: everything except what belongs to one device. */
+/** With [text] at the front, once, whatever its capitals. Ten are kept. */
+fun List<String>.noting(text: String): List<String> {
+    val t = text.trim()
+    return if (t.isEmpty()) this else (listOf(t) + filterNot { it.equals(t, true) }).take(10)
+}
+
 fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, liveEngine = EngineKind.EXO, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH,
     showVersion = true, showClock = false, clockSize = ClockSize.MEDIUM, clockPlace = ClockPlace.TOP_RIGHT, clockFade = ClockFade.NONE,
     timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT,
-    reloadSeconds = 5, specs = emptyMap())
+    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true)
 
 /**
  * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in
@@ -338,6 +348,12 @@ class Store(context: Context) {
     }
 
     fun watched(channelId: String) = update { s -> s.copy(recent = (listOf(channelId) + (s.recent - channelId)).take(6)) }
+
+    fun noteSearch(text: String) = update { s -> s.copy(searches = s.searches.noting(text)) }
+
+    fun removeSearch(text: String) = update { s -> s.copy(searches = s.searches - text) }
+
+    fun clearSearches() = update { s -> s.copy(searches = emptyList()) }
 
     /** Keeps the newest 500, and doesn't forget a rate when only the size is known this time. */
     fun noteSpec(channelId: String, spec: String) = update { s ->

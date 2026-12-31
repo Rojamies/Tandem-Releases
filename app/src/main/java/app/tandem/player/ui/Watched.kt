@@ -88,7 +88,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) =
 @Composable
 fun TitlePoster(
     id: String, type: String, name: String, year: String?, poster: String?, key: String, onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier, initial: Boolean = false,
 ) {
     val state by graph.store.state.collectAsState()
     val watch = if (type == "movie") state.watch(id) else null
@@ -96,7 +96,7 @@ fun TitlePoster(
     val ticked = watch?.watched ?: (state.marks[id]?.watched == true)
     var menu by remember { mutableStateOf(false) }
     PosterCard(
-        name, year, poster, key, onClick, modifier, watch?.resume?.fraction,
+        name, year, poster, key, onClick, modifier, watch?.resume?.fraction, initial,
         watched = ticked, onLongClick = if (watch != null || type == "series") ({ menu = true }) else null,
     )
     val context = LocalContext.current.applicationContext

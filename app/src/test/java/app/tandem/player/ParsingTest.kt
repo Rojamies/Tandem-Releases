@@ -7,6 +7,7 @@ import app.tandem.player.data.IptvConfig
 import app.tandem.player.data.IptvPlaylist
 import app.tandem.player.data.IptvType
 import app.tandem.player.data.json
+import app.tandem.player.data.noting
 import app.tandem.player.data.obj
 import app.tandem.player.iptv.Channel
 import app.tandem.player.iptv.LiveState
@@ -133,5 +134,12 @@ class ParsingTest {
         assertEquals(2, s.size)
         assertEquals("r", s[0].headers["Referer"])
         assertNull("a torrent has nothing to play", s[1].url)
+    }
+
+    @Test
+    fun recentSearches() {
+        assertEquals(listOf("News", "sport"), listOf("sport", "news").noting(" News "))
+        assertEquals(listOf("a"), listOf("a").noting("  "))
+        assertEquals(10, (1..10).map { "$it" }.noting("new").size)
     }
 }

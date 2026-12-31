@@ -116,7 +116,6 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val lives by graph.iptv.state.collectAsState()
     val wide = LocalUiMode.current.wide
     var picked by rememberSaveable { mutableStateOf(if (store.channels.any { it in live.byId }) FAVOURITES else ALL) }
-    var query by rememberSaveable { mutableStateOf("") }
     val all = remember(live, playlist.hidden, playlist.hiddenChannels) {
         live.channels.filter { it.group !in playlist.hidden && it.id !in playlist.hiddenChannels }
     }
@@ -127,10 +126,8 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     }
     val group = picked.takeIf { it in groups } ?: ALL
     // Favourites are read when the list opens, so un-starring one doesn't make it vanish mid-browse.
-    val channels = remember(all, group, query) {
+    val channels = remember(all, group) {
         when {
-            // Searching looks through everything that isn't hidden, not only the open group.
-            query.isNotBlank() -> all.filter { it.name.contains(query.trim(), true) || it.listed.contains(query.trim(), true) }
             group == ALL -> all
             group == FAVOURITES -> graph.store.state.value.channels.mapNotNull(lives::channel)
             else -> all.filter { it.group == group }
@@ -162,12 +159,11 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(modifier, listState, contentPadding = PaddingValues(12.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { Field(query, { query = it }, "Search channels", search = true, onDone = {}) }
-            if (group == FAVOURITES && query.isBlank() && channels.size > 1) item { Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) } }
+            if (group == FAVOURITES && channels.size > 1) item { Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) } }
             if (channels.isEmpty()) item {
                 Notice(
-                    if (query.isNotBlank()) "No channel matches" else if (group == FAVOURITES) "No favourites yet" else "Nothing to show",
-                    if (query.isNotBlank()) "Try fewer letters." else if (group == FAVOURITES) "Use the star beside a channel to keep it here." else "Choose Edit groups to show some channels again.",
+                    if (group == FAVOURITES) "No favourites yet" else "Nothing to show",
+                    if (group == FAVOURITES) "Use the star beside a channel to keep it here." else "Choose Edit groups to show some channels again.",
                 )
             }
             itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
@@ -202,7 +198,7 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
                 }
             }
             items(groups) { g ->
-                FocusCard({ picked = g; query = ""; if (tv) chosenNow++ }, (if (g == group) Modifier.focusRequester(currentGroup) else Modifier).fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false) {
+                FocusCard({ picked = g; if (tv) chosenNow++ }, (if (g == group) Modifier.focusRequester(currentGroup) else Modifier).fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false) {
                     Text(groupLabel(g, playlist), Modifier.padding(12.dp, 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -223,7 +219,7 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     } else Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(groups) { g -> Chip(groupLabel(g, playlist), g == group, Live) { picked = g; query = "" } }
+                items(groups) { g -> Chip(groupLabel(g, playlist), g == group, Live) { picked = g } }
             }
             IconAction(Icons.Filled.Tune, "Edit groups") { nav.open(Screen.Groups(playlist.id)) }
         }

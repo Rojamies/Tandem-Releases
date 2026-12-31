@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -72,8 +74,8 @@ import kotlin.math.roundToInt
 enum class Tab(val label: String, val icon: ImageVector, val accent: Color) {
     HOME("Home", Icons.Filled.Home, Color.White),
     LIVE("Live TV", Icons.Filled.LiveTv, Live),
-    BROWSE("Movies & TV", Icons.Filled.Movie, OnDemand),
     LIBRARY("Library", Icons.Filled.Star, OnDemand),
+    SEARCH("Search", Icons.Filled.Search, Color.White),
     SETTINGS("Settings", Icons.Filled.Settings, Color.White),
 }
 
@@ -109,6 +111,8 @@ sealed class Screen(val key: String) {
     class IptvLogin(val id: String?) : Screen("iptv/$id")
     class Groups(val playlistId: String) : Screen("groups/$playlistId")
     class GroupChannels(val playlistId: String, val group: String) : Screen("group-channels/$playlistId/$group")
+    /** One add-on's list as a full grid, opened from its row on Home. */
+    class Catalog(val addon: String, val type: String, val id: String) : Screen("catalog/$addon/$type/$id")
     data object ChannelOrder : Screen("channel-order")
     class HomeRows(val addon: String) : Screen("home-rows/$addon")
     data object Pair : Screen("pair")
@@ -121,6 +125,7 @@ class Nav {
     val stack = mutableStateListOf<Screen>()
     val focus = HashMap<String, String>()
     val pages = HashMap<String, PagedTitles>()
+    val search = SearchState()
     /** The episode to offer after a finished one, by the finished one's id. Kept so Home doesn't jump. */
     val nextUp = mutableStateMapOf<String, Episode>()
     var returning = false
@@ -261,10 +266,11 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                         null -> when (nav.tab) {
                             Tab.HOME -> HomeScreen(nav)
                             Tab.LIVE -> LiveScreen(nav)
-                            Tab.BROWSE -> BrowseScreen(nav)
                             Tab.LIBRARY -> LibraryScreen(nav)
+                            Tab.SEARCH -> SearchScreen(nav)
                             Tab.SETTINGS -> SettingsScreen(nav)
                         }
+                        is Screen.Catalog -> CatalogScreen(nav, top)
                         is Screen.Details -> DetailsScreen(nav, top.type, top.id)
                         is Screen.Streams -> StreamsScreen(nav, top.meta, top.episode)
                         // Drawn by PlayerLayer, so that shrinking one doesn't restart it.
@@ -296,8 +302,6 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                     if (!WindowInsets.isImeVisible) NavigationBar(containerColor = Panel) {
                         Tab.entries.forEach { t ->
                             NavigationBarItem(
-                                // "Movies & TV" doesn't fit in an equal share of a phone's width.
-                                modifier = Modifier.weight(if (t == Tab.BROWSE) 1.4f else 1f),
                                 selected = nav.tab == t,
                                 onClick = { nav.select(t) },
                                 icon = { Icon(t.icon, null, tint = if (nav.tab == t) t.accent else Muted) },
@@ -315,7 +319,7 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
 
 @Composable
 private fun Rail(nav: Nav, requesters: Map<Tab, FocusRequester> = emptyMap()) =
-    Column(Modifier.width(92.dp).fillMaxHeight().padding(end = 8.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+    Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(end = 8.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
         Tab.entries.forEach { t ->
             val on = nav.tab == t
             val own = requesters[t]?.let { Modifier.focusRequester(it) } ?: Modifier

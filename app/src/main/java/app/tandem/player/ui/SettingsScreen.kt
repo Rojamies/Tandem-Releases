@@ -89,7 +89,7 @@ fun SettingsScreen(nav: Nav) = SettingsColumn {
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(4.dp)) {
                 Text(g.label, color = g.accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                 // Most of how things look can only be changed on a TV.
-                val summary = if (g == SettingsGroup.APPEARANCE && LocalUiMode.current.isTv) "Clock, version number and poster size" else g.summary
+                val summary = if (g == SettingsGroup.APPEARANCE && LocalUiMode.current.isTv) "Clock, posters, voice search and version number" else g.summary
                 Text(summary, color = Muted)
             }
         }
@@ -352,8 +352,12 @@ private fun AppearanceSettings(state: AppState) {
     }
     if (tv) {
         Section("Poster size", Color.White) {
-            Hint("Movies and shows on Home, Movies & TV and Library.")
+            Hint("Movies and shows on Home, in Search and in Library.")
             Choices("posters", PosterSize.entries, state.posterSize, { it.label }, OnDemand) { v -> set { it.copy(posterSize = v) } }
+        }
+        Section("Voice search", Color.White) {
+            Hint("A microphone button beside the box on the Search tab.")
+            Choices("voice", listOf(true, false), state.voiceSearch, { if (it) "On" else "Off" }, OnDemand) { v -> set { it.copy(voiceSearch = v) } }
         }
         Section("Version number", Color.White) {
             Hint("In small text at the bottom right of the menus.")

@@ -197,23 +197,48 @@ fun HomeScreen(nav: Nav) {
     }
 }
 
+/** How many titles a row on Home holds before "See all". */
+private const val ROW_TITLES = 20
+
 @Composable
 private fun CatalogRow(nav: Nav, row: HomeRow) {
     val pages = nav.pages.getOrPut(row.key) { PagedTitles() }
-    suspend fun more() = pages.more { if (it > 0 && !row.catalog.pageable) emptyList() else AddonClient.catalog(row.addon, row.catalog, skip = it) }
-    LaunchedEffect(row.key) { if (pages.items.isEmpty()) more() }
+    // Filled before it's shown, since a row that goes round has to know its length.
+    LaunchedEffect(row.key) {
+        while (pages.items.size < ROW_TITLES && !pages.done) {
+            pages.more { if (it > 0 && !row.catalog.pageable) emptyList() else AddonClient.catalog(row.addon, row.catalog, skip = it) }
+            if (pages.error != null) break
+        }
+    }
     if (pages.items.isEmpty() && pages.done) return
-    TitleRow(row.title) {
-        if (pages.items.isEmpty()) item {
+    val ready = pages.items.size >= ROW_TITLES || pages.done || pages.error != null
+    if (!ready || pages.items.isEmpty()) return TitleRow(row.title) {
+        item {
             // As tall as the posters that replace it, so the rows below don't jump.
             Box(Modifier.height(245.dp * posterScale()).padding(end = 16.dp), Alignment.CenterStart) { Text(pages.error ?: "Loading…", color = Muted) }
         }
-        itemsIndexed(pages.items, key = { _, m -> m.type + m.id }) { i, m ->
-            if (i >= pages.items.size - 5) LaunchedEffect(pages.items.size) { more() }
-            TitlePoster(m.id, m.type, m.name, m.year, m.poster, "${row.key}:${m.id}", { nav.open(Screen.Details(m.type, m.id)) }, Modifier.width(130.dp * posterScale()))
+    }
+    val titles = pages.items.take(ROW_TITLES)
+    val count = titles.size + 1
+    // A row long enough to fill the screen goes round: left of the first title is "See all".
+    val loops = count > 8
+    val start = if (loops) Int.MAX_VALUE / 2 / count * count else 0
+    Column {
+        Heading(row.title, Modifier.padding(horizontal = 16.dp))
+        LazyRow(
+            state = rememberLazyListState(start), contentPadding = PaddingValues(16.dp, 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(if (loops) Int.MAX_VALUE else count, key = { it }) { at ->
+                val width = Modifier.width(130.dp * posterScale())
+                val m = titles.getOrNull(at % count)
+                if (m != null) TitlePoster(m.id, m.type, m.name, m.year, m.poster, "${row.key}:${m.id}", { nav.open(Screen.Details(m.type, m.id)) }, width)
+                else PosterCard("See all", null, null, "${row.key}:all", { nav.open(Screen.Catalog(row.addon.url, row.catalog.type, row.catalog.id)) }, width)
+            }
         }
     }
 }
+
 @Composable
 private fun SetupCard(title: String, body: String, accent: Color, modifier: Modifier, onClick: () -> Unit) =
     FocusCard(onClick, modifier, focusKey = "setup:$title") {
@@ -231,14 +256,12 @@ private fun TitleRow(title: String, content: androidx.compose.foundation.lazy.La
 }
 
 @Composable
-fun BrowseScreen(nav: Nav) {
+fun CatalogScreen(nav: Nav, opened: Screen.Catalog) {
     val addons by graph.addons.addons.collectAsState()
     val errors by graph.addons.errors.collectAsState()
-    var type by rememberSaveable { mutableStateOf("movie") }
-    var catalogKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var type by rememberSaveable { mutableStateOf(opened.type) }
+    var catalogKey by rememberSaveable { mutableStateOf<String?>(opened.addon + "|" + opened.id) }
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
-    var typed by rememberSaveable { mutableStateOf("") }
-    var query by rememberSaveable { mutableStateOf("") }
 
     val all: List<Pair<Addon, Catalog>> = addons.flatMap { a -> a.catalogs.map { a to it } }.filter { it.second.type == type && !it.second.unusable }
     val shown = all.filter { !it.second.searchOnly }
@@ -251,23 +274,11 @@ fun BrowseScreen(nav: Nav) {
     }
     val (addon, catalog) = current
     val activeGenre = genre?.takeIf { it in catalog.genres } ?: catalog.genres.firstOrNull().takeIf { catalog.genreRequired }
-    val pageKey = if (query.isNotEmpty()) "search/$type/$query" else "$type/${keyOf(current)}/$activeGenre"
+    val pageKey = "$type/${keyOf(current)}/$activeGenre"
     val pages = remember(pageKey) { nav.pages.getOrPut(pageKey) { PagedTitles() } }
 
     suspend fun loadMore() = pages.more { skip ->
-        if (query.isNotEmpty()) {
-            if (skip > 0) emptyList()
-            else all.filter { it.second.searchable }.flatMap { (a, c) ->
-                try {
-                    AddonClient.catalog(a, c, search = query)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (all.count { it.second.searchable } == 1) throw e else emptyList()
-                }
-            }
-        } else if (skip > 0 && !catalog.pageable) emptyList()
-        else AddonClient.catalog(addon, catalog, activeGenre, skip = skip)
+        if (skip > 0 && !catalog.pageable) emptyList() else AddonClient.catalog(addon, catalog, activeGenre, skip = skip)
     }
     LaunchedEffect(pageKey) { if (pages.items.isEmpty()) loadMore() }
 
@@ -281,31 +292,28 @@ fun BrowseScreen(nav: Nav) {
                     Chip("Movies", type == "movie", OnDemand) { type = "movie" }
                     Chip("TV shows", type == "series", OnDemand) { type = "series" }
                 }
-                Field(typed, { typed = it; if (it.isBlank()) query = "" }, if (type == "movie") "Search movies" else "Search TV shows", onDone = { query = typed.trim() }, search = true)
-                if (query.isEmpty()) {
-                    if (shown.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(shown) { p ->
-                            val label = if (p.first.url == AddonRepository.CINEMETA) p.second.name else "${p.second.name} · ${p.first.name}"
-                            Chip(label, p === current || keyOf(p) == keyOf(current), OnDemand) { catalogKey = keyOf(p) }
-                        }
+                if (shown.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(shown) { p ->
+                        val label = if (p.first.url == AddonRepository.CINEMETA) p.second.name else "${p.second.name} · ${p.first.name}"
+                        Chip(label, p === current || keyOf(p) == keyOf(current), OnDemand) { catalogKey = keyOf(p) }
                     }
-                    if (catalog.genres.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!catalog.genreRequired) item { Chip("All", activeGenre == null, OnDemand) { genre = null } }
-                        items(catalog.genres) { g -> Chip(g, g == activeGenre, OnDemand) { genre = g } }
-                    }
+                }
+                if (catalog.genres.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!catalog.genreRequired) item { Chip("All", activeGenre == null, OnDemand) { genre = null } }
+                    items(catalog.genres) { g -> Chip(g, g == activeGenre, OnDemand) { genre = g } }
                 }
             }
         }
         itemsIndexed(pages.items, key = { _, m -> m.type + m.id }) { i, m ->
             if (i >= pages.items.size - 12) LaunchedEffect(pages.items.size) { loadMore() }
-            TitlePoster(m.id, m.type, m.name, m.year, m.poster, "title:${m.id}", { nav.open(Screen.Details(m.type, m.id)) })
+            TitlePoster(m.id, m.type, m.name, m.year, m.poster, "title:${m.id}", { nav.open(Screen.Details(m.type, m.id)) }, initial = i == 0)
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             val error = pages.error
             when {
                 pages.loading -> Busy()
                 error != null -> Notice("That didn't load", error)
-                pages.items.isEmpty() && pages.done -> Notice("Nothing found", if (query.isEmpty()) "This list is empty." else "Try a different spelling.")
+                pages.items.isEmpty() && pages.done -> Notice("Nothing found", "This list is empty.")
             }
         }
     }

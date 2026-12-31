@@ -114,7 +114,7 @@ fun HomeRowsScreen(url: String) {
                     ActionButton("Show all", { change { showAllOnHome(it) } })
                     ActionButton("Hide all", { change { hideAllOnHome(it) } })
                 }
-                Text("Select a row to show or hide it. ${shown.size} of ${rows.size} are shown. Hidden ones are still in Movies & TV.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("Select a row to show or hide it. ${shown.size} of ${rows.size} are shown. Search still finds what's in hidden ones.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         items(rows, key = { addon.homeKey(it) }) { c ->
