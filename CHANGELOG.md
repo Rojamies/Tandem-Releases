@@ -2,6 +2,25 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.0: IPTV Movies & Shows (December 31, 2026)
+
+### Movies and shows from your IPTV service
+- Your service's own movies and episodes now appear when you pick something to watch, on a separate IPTV tab.
+- Every version of a title is listed, with the service it comes from.
+- Works with Xtream Codes and M3U playlists. Xtream Codes finds titles more accurately.
+
+### You choose what shows up (Settings > Movies & TV)
+- Turn it off for any service.
+- Hide movie and show groups.
+- Filter out picture qualities such as 4K, other languages, and words you choose.
+- Choose which tab the stream list opens on.
+
+### Also new
+- The player shows whether a video comes from IPTV or an add-on.
+- Phones: swipe between the Add-ons and IPTV tabs.
+- Phones: double tap a movie or episode to skip back or ahead. You can set how far in Settings > Playback.
+- Phones: swipe up in the live TV player for your recent channels.
+
 ## 0.6.0: Search Overhaul (December 30, 2026)
 
 ### New Search tab
