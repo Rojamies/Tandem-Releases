@@ -3,12 +3,33 @@
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
 ## 0.6.0: Search Overhaul (December 30, 2026)
-- A new Search tab finds live channels, movies and TV shows in one go, and replaces the old search boxes.
-- Recent searches, which you can remove one at a time or all at once.
-- Hidden channels and groups stay out of search results.
-- TV: voice search, where the TV supports it. You can turn it off under Settings > Appearance.
-- The Movies & TV tab is gone. Each movie and show row on Home loops, with a See all card that opens the full list and its genres.
-- TV: on those looping rows, press Back to reach the tabs.
+
+### New Search tab
+- One search finds live channels, movies and TV shows, shown in separate rows. It sits between Library and Settings.
+- It replaces the search boxes on Live TV and Movies & TV.
+- It searches as soon as you pause typing, or when you press search on the keyboard. A button clears the box.
+- Pick a channel to play it, and channel up and down move through the channels found.
+- Press and hold a channel result to add it to Favorites, or remove it.
+- Movies and TV shows come from your add-on catalogs, and streams are only looked for when you press play. A title found by two add-ons is listed once.
+- Back from a result returns you to your search.
+- Channels are matched by name, including names you've changed. Hidden channels and groups stay out of results.
+
+### Recent searches
+- Your last 10 are listed under the search box, on each device.
+- Remove them one at a time, or use Clear all.
+
+### Voice search (TV)
+- A microphone button beside the search box, on TVs that support it.
+- Turn it off under Settings > Appearance. Tandem doesn't ask for microphone access.
+
+### Home, and no more Movies & TV tab
+- The tabs are now Home, Live TV, Library, Search and Settings.
+- Movie and show rows on Home loop around, and hold up to 20 titles followed by a See all card.
+- See all opens the whole catalog as a grid, with genre filters and the other catalogs.
+- TV: on a looping row, press Back to reach the tabs, since Left keeps going around the row.
+
+### Also
+- Phones held sideways: the side tabs scroll if they don't all fit.
 
 ## 0.5.6b (December 30, 2026)
 - TV: the picture size and frame rate now show in the top right corner while the channel info card is open.
