@@ -2,6 +2,14 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.5a (December 31, 2026)
+
+### YouTube livestreams (beta)
+- Streams start sooner, especially when changing from one to another.
+- Phones: YouTube's settings menu now scrolls, so you can reach every video quality. Recent channels moved from swipe up to a button in the title bar on YouTube streams.
+- TV: choose Auto, Higher or Lower video quality. Press OK to show the channel card, then OK again. YouTube still has the final say on resolution.
+- Cards show the channel name first, with the stream title under it.
+
 ## 0.7.5: YouTube Update (December 31, 2026)
 
 ### YouTube livestreams (beta)
