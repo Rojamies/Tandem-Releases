@@ -23,9 +23,10 @@ What changed in each version of Tandem, newest first. Download the latest from [
 - Turn it off under Settings > Appearance. Tandem doesn't ask for microphone access.
 
 ### Home, and no more Movies & TV tab
+- Movies & TV tab has been removed.
 - The tabs are now Home, Live TV, Library, Search and Settings.
 - Movie and show rows on Home loop around, and hold up to 20 titles followed by a See all card.
-- See all opens the whole catalog as a grid, with genre filters and the other catalogs.
+- See all opens the whole catalog as a grid, with genre filters.
 - TV: on a looping row, press Back to reach the tabs, since Left keeps going around the row.
 
 ### Also
