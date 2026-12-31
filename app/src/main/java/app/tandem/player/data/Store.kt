@@ -6,10 +6,17 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Log
 import app.tandem.player.addons.Meta
+import app.tandem.player.iptv.VodFilter
 import app.tandem.player.playback.AudioLanguage
 import app.tandem.player.playback.EngineKind
 import app.tandem.player.ui.today
 import app.tandem.player.ui.withShowTick
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,12 +29,6 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import java.io.File
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 @Serializable
 enum class IptvType { XTREAM, M3U }
@@ -60,6 +61,10 @@ data class IptvPlaylist(
     val groupNames: Map<String, String> = emptyMap(),
     /** The person's own names for channels, by channel id. */
     val channelNames: Map<String, String> = emptyMap(),
+    /** Whether this service's films and shows are offered among the streams. */
+    val vod: Boolean = true,
+    val hiddenMovieGroups: Set<String> = emptySet(),
+    val hiddenShowGroups: Set<String> = emptySet(),
 ) {
     fun groupName(group: String): String = groupNames[group] ?: group
 
@@ -227,6 +232,12 @@ data class AppState(
     val searches: List<String> = emptyList(),
     /** Whether a TV offers to search by voice. */
     val voiceSearch: Boolean = true,
+    /** What's kept out of the IPTV streams. */
+    val vodFilter: VodFilter = VodFilter(),
+    /** Whether the list of streams opens on the IPTV tab. */
+    val iptvFirst: Boolean = false,
+    /** How far a double tap on a phone moves through a movie or episode. */
+    val tapSeekSeconds: Int = 10,
     val sync: SyncState = SyncState(),
     // Only read from saves made before 0.4, by [migrate].
     val iptv: IptvConfig? = null,
@@ -256,6 +267,7 @@ enum class Section(val read: (AppState) -> Any?, val copy: (from: AppState, to: 
     ADDONS({ it.addons to it.offHome }, { f, t -> t.copy(addons = f.addons, offHome = f.offHome) }),
     PREFERENCES({ it.autoplayNext }, { f, t -> t.copy(autoplayNext = f.autoplayNext) }),
     UPDATES({ it.githubToken }, { f, t -> t.copy(githubToken = f.githubToken) }),
+    VOD_FILTER({ it.vodFilter }, { f, t -> t.copy(vodFilter = f.vodFilter) }),
 }
 
 /**
@@ -312,7 +324,7 @@ fun List<String>.noting(text: String): List<String> {
 fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, liveEngine = EngineKind.EXO, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH,
     showVersion = true, showClock = false, clockSize = ClockSize.MEDIUM, clockPlace = ClockPlace.TOP_RIGHT, clockFade = ClockFade.NONE,
     timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT,
-    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true)
+    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true, iptvFirst = false, tapSeekSeconds = 10)
 
 /**
  * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in

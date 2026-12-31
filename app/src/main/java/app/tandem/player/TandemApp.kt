@@ -4,11 +4,14 @@ import android.app.Application
 import app.tandem.player.addons.AddonRepository
 import app.tandem.player.data.Store
 import app.tandem.player.iptv.IptvRepository
+import app.tandem.player.iptv.VodRepository
 import app.tandem.player.sync.SyncRepository
 import app.tandem.player.update.Updater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -17,6 +20,7 @@ import kotlinx.coroutines.launch
 class Graph(app: Application) {
     val store = Store(app)
     val iptv = IptvRepository()
+    val vod = VodRepository(app.cacheDir, iptv)
     val addons = AddonRepository()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val sync = SyncRepository(app, store, scope)
@@ -25,6 +29,23 @@ class Graph(app: Application) {
     init {
         scope.launch { store.state.map { s -> s.playlists.map { it.id to it.config } }.distinctUntilChanged().collect { iptv.load(it) } }
         scope.launch { store.state.map { s -> buildMap { s.playlists.forEach { putAll(it.channelNames) } } }.distinctUntilChanged().collect { iptv.rename(it) } }
+        // Got ready a little after starting, so the first list of streams doesn't wait for it.
+        scope.launch {
+            store.state.map { s -> s.playlists.filter { it.vod }.map { it.id to it.config } }
+                .distinctUntilChanged().collectLatest { wanted ->
+                    delay(3_000)
+                    wanted.forEach { (id, _) ->
+                        val p = store.state.value.playlists.firstOrNull { it.id == id } ?: return@forEach
+                        try {
+                            vod.library(p).prepare()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Tried again when it's wanted.
+                        }
+                    }
+                }
+        }
         scope.launch { store.state.map { it.addons }.distinctUntilChanged().collectLatest { addons.load(it) } }
     }
 }

@@ -23,13 +23,27 @@ data class Program(val title: String, val description: String, val start: Long, 
     fun isOn(now: Long) = now in start until stop
 }
 
-data class Playlist(val channels: List<Channel>, val epgUrl: String?)
+data class Playlist(val channels: List<Channel>, val epgUrl: String?, val vod: List<VodItem> = emptyList())
 
 object M3uParser {
     private val attribute = Regex("""([\w-]+)="([^"]*)"""")
     private val vodUrl = Regex("""(/movie/|/series/)|\.(mp4|mkv|avi|mov)$""", RegexOption.IGNORE_CASE)
 
+    private val episodeName = Regex("""^(.*?)[\s._-]*\bS(\d{1,2})[\s._-]*E(\d{1,4})\b""", RegexOption.IGNORE_CASE)
+
+    /** An entry that is a file and not a channel: an episode if its name numbers it, and otherwise a film. */
+    private fun vodItem(name: String, group: String, url: String, headers: Map<String, String>): VodItem? {
+        val m = episodeName.find(name)
+        if (m != null) {
+            val show = m.groupValues[1].trim().ifEmpty { return null }
+            return VodItem("$show|$group", show, group, url = url, headers = headers, season = m.groupValues[2].toInt(), episode = m.groupValues[3].toInt())
+        }
+        // A series link without an episode number can't be placed.
+        return if ("/series/" in url.lowercase()) null else VodItem(url.hashCode().toString(), name, group, url = url, headers = headers)
+    }
+
     fun parse(reader: BufferedReader): Playlist {
+        val vod = ArrayList<VodItem>()
         val channels = ArrayList<Channel>()
         val seen = HashSet<String>()
         var epgUrl: String? = null
@@ -81,13 +95,18 @@ object M3uParser {
                             headers = HashMap(headers),
                         )
                     }
+                    if (ext != null && vodUrl.containsMatchIn(url.substringBefore('?'))) {
+                        val a = attributes(ext)
+                        val title = displayName(ext).ifBlank { a["tvg-name"].orEmpty() }
+                        if (title.isNotBlank()) vodItem(title, a["group-title"]?.ifBlank { null } ?: group ?: "Other", url, HashMap(headers))?.let(vod::add)
+                    }
                     info = null
                     group = null
                     headers.clear()
                 }
             }
         }
-        return Playlist(channels, epgUrl)
+        return Playlist(channels, epgUrl, vod)
     }
 
     private fun attributes(line: String) =

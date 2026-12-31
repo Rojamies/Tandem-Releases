@@ -72,7 +72,7 @@ internal fun Section(title: String, accent: Color, content: @Composable ColumnSc
 /** The groups the settings are sorted into. */
 enum class SettingsGroup(val label: String, val summary: String, val accent: Color) {
     LIVE("Live TV", "Services, channel groups and refreshing", Live),
-    ON_DEMAND("Movies & TV", "Add-ons, rows on Home and next episode", OnDemand),
+    ON_DEMAND("Movies & TV", "Add-ons, IPTV movies and shows, and rows on Home", OnDemand),
     PLAYBACK("Playback", "Video player, picture and audio language", OnDemand),
     APPEARANCE("Appearance", "Time format", Color.White),
     DEVICES(
@@ -151,7 +151,7 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     ActionButton("Groups", { nav.open(Screen.Groups(p.id)) }, focusKey = "groups:${p.id}")
                                     ActionButton("Edit", { nav.open(Screen.IptvLogin(p.id)) }, focusKey = "edit:${p.id}")
-                                    ActionButton("Reload", { graph.iptv.reload(p.id) }, focusKey = "reload:${p.id}")
+                                    ActionButton("Reload", { graph.vod.forget(p.id); graph.iptv.reload(p.id) }, focusKey = "reload:${p.id}")
                                     ActionButton("Remove", { removing = p }, focusKey = "remove:${p.id}")
                                 }
                             }
@@ -196,6 +196,7 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                 }
             }
             SettingsGroup.ON_DEMAND -> {
+                IptvVodSettings(nav, state)
                 Section("Play the next episode automatically", OnDemand) {
                     Text("When an episode ends, the next one starts by itself.", color = Muted, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,6 +251,12 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                 }
             }
             SettingsGroup.PLAYBACK -> {
+                if (!LocalUiMode.current.isTv) Section("Double tap to seek", OnDemand) {
+                    Hint("Double tap the left or right side of a movie or episode to skip back or ahead. More taps add more.")
+                    Choices("tap-seek", listOf(5, 10, 15, 30, 60), state.tapSeekSeconds, { "$it seconds" }, OnDemand) { v ->
+                        graph.store.update { it.copy(tapSeekSeconds = v) }
+                    }
+                }
                 Section("Video player for live TV", Live) {
                     Hint("If a channel won't play with this one, the other is tried.")
                     Hint("Surround sound is only possible with ExoPlayer. VLC plays everything in stereo.")
@@ -313,7 +320,7 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
             onDismissRequest = { removing = null },
             title = { Text("Remove ${p.name}?") },
             text = { Text("Its sign-in, group settings and favourite channels are removed too.") },
-            confirmButton = { ActionButton("Remove", { removing = null; graph.store.removePlaylist(p.id) }) },
+            confirmButton = { ActionButton("Remove", { removing = null; graph.vod.forget(p.id); graph.store.removePlaylist(p.id) }) },
             dismissButton = { ActionButton("Keep", { removing = null }) },
         )
     }

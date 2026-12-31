@@ -59,7 +59,7 @@ interface IptvSource {
 class XtreamSource(private val c: IptvConfig) : IptvSource {
     private val base: HttpUrl = normaliseServer(c.server)
 
-    private fun api(action: String?, vararg params: Pair<String, String>) =
+    internal fun api(action: String?, vararg params: Pair<String, String>) =
         base.newBuilder().addPathSegment("player_api.php")
             .addQueryParameter("username", c.username)
             .addQueryParameter("password", c.password)
@@ -71,6 +71,14 @@ class XtreamSource(private val c: IptvConfig) : IptvSource {
     private fun live(id: String, ext: String) =
         base.newBuilder().addPathSegment("live").addPathSegment(c.username)
             .addPathSegment(c.password).addPathSegment("$id.$ext").build().toString()
+
+    private fun file(kind: String, item: VodItem, fallback: String) =
+        base.newBuilder().addPathSegment(kind).addPathSegment(c.username).addPathSegment(c.password)
+            .addPathSegment("${item.id}.${item.ext.ifEmpty { fallback }}").build().toString()
+
+    fun movieLink(item: VodItem) = file("movie", item, "mp4")
+
+    fun episodeLink(item: VodItem) = file("series", item, "mp4")
 
     override suspend fun channels(): ChannelList {
         val info = getJson(api(null)).obj?.get("user_info").obj
@@ -159,6 +167,9 @@ class XtreamSource(private val c: IptvConfig) : IptvSource {
 
 class M3uSource(private val c: IptvConfig, private val scope: CoroutineScope) : IptvSource {
     @Volatile private var guide: Map<String, List<Program>> = emptyMap()
+    /** The playlist's films and episodes, from the same download as its channels. Kept in memory only. */
+    @Volatile var vod: List<VodItem> = emptyList()
+        private set
     private var guideJob: Job? = null
     @Volatile private var guideAt = 0L
 
@@ -166,6 +177,7 @@ class M3uSource(private val c: IptvConfig, private val scope: CoroutineScope) : 
         val list = http.fetch(Request.Builder().url(c.playlistUrl.trim()).build()) { r ->
             unzip(r.body!!.byteStream()).bufferedReader().use(M3uParser::parse)
         }
+        vod = list.vod
         if (list.channels.isEmpty()) throw UserError("No live channels were found in that playlist.")
         val epg = c.epgUrl.trim().ifBlank { list.epgUrl }
         val due = guide.isEmpty() || System.currentTimeMillis() - guideAt > GUIDE_STALE_MS
@@ -372,6 +384,13 @@ class IptvRepository {
         entries.put(id, Entry(config).also { it.source = source })?.job?.cancel()
         guideCache.keys.removeAll { it.startsWith("$id/") }
         _state.update { it + (id to ready) }
+    }
+
+    /** The films and episodes in an M3U playlist, once it has loaded. */
+    suspend fun playlistVod(id: String): List<VodItem> {
+        val entry = entries[id] ?: return emptyList()
+        if (entry.source == null) entry.job?.join()
+        return (entry.source as? M3uSource)?.vod ?: throw UserError("That playlist hasn't loaded. Try Reload in Settings.")
     }
 
     /** What the guide last said, without waiting. Empty if it hasn't been asked. */

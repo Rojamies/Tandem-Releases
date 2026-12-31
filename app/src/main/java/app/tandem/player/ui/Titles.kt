@@ -482,12 +482,60 @@ fun StreamsScreen(nav: Nav, meta: Meta, episode: Episode?) {
     // The remote starts on the best stream there is, once every add-on above it has answered.
     val first = sources.firstOrNull { a -> groups[a.url].let { it == null || it is StreamGroup.Loading || it is StreamGroup.Ready && it.streams.any { s -> s.url != null } } }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val state by graph.store.state.collectAsState()
+    val services = state.playlists.filter { it.vod }
+    var iptvTab by rememberSaveable { mutableStateOf(state.iptvFirst) }
+    val own = remember { mutableStateMapOf<String, StreamGroup>() }
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            services.forEach { p ->
+                own[p.id] = StreamGroup.Loading
+                launch {
+                    own[p.id] = try {
+                        StreamGroup.Ready(iptvStreams(p.id, meta, episode))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        StreamGroup.Failed(e.friendly())
+                    }
+                }
+            }
+        }
+    }
+    val showOwn = iptvTab && services.isNotEmpty()
+    val firstOwn = services.firstOrNull { p -> own[p.id].let { it == null || it is StreamGroup.Loading || it is StreamGroup.Ready && it.streams.isNotEmpty() } }
+    fun play(s: AddonStream) = actions.run("Getting your stream…") { nav.open(Screen.Vod(titleRequest(meta, episode, s))) }
+
+    LazyColumn(
+        // On a phone, swiping sideways changes between the two tabs.
+        Modifier.fillMaxSize().swipeTabs(if (services.isEmpty()) listOf(false) else listOf(false, true), showOwn) { iptvTab = it },
+        contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         item {
             Heading(meta.name)
             episode?.let { Text(it.label, color = Muted) }
         }
-        sources.forEachIndexed { n, a ->
+        if (services.isNotEmpty()) item("tabs") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Add-ons", !showOwn, OnDemand) { iptvTab = false }
+                Chip("IPTV", showOwn, Live) { iptvTab = true }
+            }
+        }
+        if (showOwn) services.forEachIndexed { n, p ->
+            item("iptv/${p.id}") { Text(p.name, Modifier.padding(top = 8.dp), color = Live, fontWeight = FontWeight.SemiBold) }
+            when (val g = own[p.id]) {
+                null, StreamGroup.Loading -> item { Busy() }
+                is StreamGroup.Failed -> item { Text(g.message, color = Muted) }
+                is StreamGroup.Ready -> {
+                    if (g.streams.isEmpty()) item { Text("This service doesn't have it, or your filters keep it out.", color = Muted) }
+                    items(g.streams.size) { i ->
+                        val s = g.streams[i]
+                        StreamRow("iptv:$n:$i", s.name, "${p.name}  ·  ${s.description}", p === firstOwn && i == 0) { play(s) }
+                    }
+                }
+            }
+        }
+        else sources.forEachIndexed { n, a ->
             item(a.url) { Text(a.name, Modifier.padding(top = 8.dp), color = OnDemand, fontWeight = FontWeight.SemiBold) }
             when (val g = groups[a.url]) {
                 null, StreamGroup.Loading -> item { Busy() }
@@ -503,14 +551,12 @@ fun StreamsScreen(nav: Nav, meta: Meta, episode: Episode?) {
                     }
                     items(playable.size) { i ->
                         val s = playable[i]
-                        StreamRow("stream:$n:$i", s.name.replace('\n', ' '), s.description, a === first && i == 0) {
-                            actions.run("Getting your stream…") { nav.open(Screen.Vod(titleRequest(meta, episode, s))) }
-                        }
+                        StreamRow("stream:$n:$i", s.name.replace('\n', ' '), s.description, a === first && i == 0) { play(s) }
                     }
                 }
             }
         }
-        if (sources.isEmpty()) item {
+        if (!showOwn && sources.isEmpty()) item {
             Notice("No streams for this yet", "None of your add-ons provide streams for this title. You can add one in Settings.", Modifier.fillMaxWidth()) {
                 ActionButton("Open Settings", { nav.openSettings(SettingsGroup.ON_DEMAND) }, initial = true)
             }

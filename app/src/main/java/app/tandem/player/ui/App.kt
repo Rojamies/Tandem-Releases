@@ -113,6 +113,7 @@ sealed class Screen(val key: String) {
     class GroupChannels(val playlistId: String, val group: String) : Screen("group-channels/$playlistId/$group")
     /** One add-on's list as a full grid, opened from its row on Home. */
     class Catalog(val addon: String, val type: String, val id: String) : Screen("catalog/$addon/$type/$id")
+    class VodGroups(val playlistId: String, val movies: Boolean) : Screen("vod-groups/$playlistId/$movies")
     data object ChannelOrder : Screen("channel-order")
     class HomeRows(val addon: String) : Screen("home-rows/$addon")
     data object Pair : Screen("pair")
@@ -270,6 +271,7 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                             Tab.SEARCH -> SearchScreen(nav)
                             Tab.SETTINGS -> SettingsScreen(nav)
                         }
+                        is Screen.VodGroups -> VodGroupsScreen(top.playlistId, top.movies)
                         is Screen.Catalog -> CatalogScreen(nav, top)
                         is Screen.Details -> DetailsScreen(nav, top.type, top.id)
                         is Screen.Streams -> StreamsScreen(nav, top.meta, top.episode)

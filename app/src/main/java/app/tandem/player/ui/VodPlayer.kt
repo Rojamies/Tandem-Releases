@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -60,6 +62,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,11 +82,11 @@ import app.tandem.player.playback.Source
 import app.tandem.player.playback.Track
 import app.tandem.player.playback.VlcEngine
 import app.tandem.player.playback.vlcCanSend
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
 
 /** How long before the end the next episode is offered. */
 private const val UP_NEXT_MS = 30_000L
@@ -270,13 +273,31 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
             else -> false
         }
     }
+    // Double taps on a phone: which side, the seconds added up so far, and a count that restarts the wait.
+    var tapped by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+    LaunchedEffect(tapped) { if (tapped != null) { delay(800); tapped = null } }
+    val onTap by rememberUpdatedState { side: Int, double: Boolean ->
+        val last = tapped
+        // Once a double tap has started it, each further tap on that side adds more.
+        if (side != 0 && duration > 0 && error == null && (double || last?.first == side)) {
+            val step = state.tapSeekSeconds
+            val total = if (last?.first == side) last.second + step else step
+            tapped = Triple(side, total, (last?.third ?: 0) + 1)
+            skip(side * step * 1000L)
+        } else if (visible) visible = false else show()
+    }
     val canDock = !isTv && state.miniPlayer && error == null
     if (!docked) nav.CaptureKeys(onKey)
     BackHandler(!docked) { nav.exitPlayer(canDock) }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .clickable(remember { MutableInteractionSource() }, null, enabled = !isTv && !bare) { if (visible) visible = false else show() },
+            .pointerInput(isTv, bare) {
+                if (isTv || bare) return@pointerInput
+                // The left and right thirds seek; the middle only shows or hides the controls.
+                fun side(x: Float) = if (x < size.width / 3f) -1 else if (x > size.width * 2 / 3f) 1 else 0
+                detectTapGestures(onDoubleTap = { onTap(side(it.x), true) }, onTap = { onTap(side(it.x), false) })
+            },
     ) {
         // The small windows always keep the video's own shape.
         val stretched = state.stretch && !bare
@@ -297,6 +318,8 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
                 Column(Modifier.weight(1f)) {
                     Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
                     Text(listOf(r.subtitle, engine.info, kind.label).filter { it.isNotEmpty() }.joinToString("   "), color = Muted, maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                    // On a line of its own, so a long episode name can't push it off the screen.
+                    r.stream?.let { Text(sourceLabel(it, state), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
                 }
             }
             Column(
@@ -320,6 +343,15 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
         } else if (!bare && target != null && error == null) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))).padding(40.dp, 24.dp),
         ) { SeekRow(target ?: position, duration, true) {} }
+
+        tapped?.let { (side, total, _) ->
+            Text(
+                if (side < 0) "◀◀  $total s" else "$total s  ▶▶",
+                Modifier.align(if (side < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(48.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(24.dp)).padding(18.dp, 12.dp),
+                color = Color.White, fontWeight = FontWeight.SemiBold,
+            )
+        }
 
         offer?.let {
             val seconds = if (state.autoplayNext && !engine.ended) (left + 999) / 1000 else null

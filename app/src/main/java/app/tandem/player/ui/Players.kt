@@ -12,10 +12,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -57,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -454,7 +457,18 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(focus).focusable(!docked)
-            .clickable(remember { MutableInteractionSource() }, null, enabled = !isTv && !bare) { if (visible) visible = false else overlayAt = System.nanoTime() },
+            .clickable(remember { MutableInteractionSource() }, null, enabled = !isTv && !bare) {
+                if (recents != null) closeRecents() else if (visible) visible = false else overlayAt = System.nanoTime()
+            }
+            // Phones: a swipe up brings out the recent channels.
+            .pointerInput(bare) {
+                if (isTv || bare) return@pointerInput
+                var moved = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { moved = 0f },
+                    onDragEnd = { if (-moved > 60.dp.toPx() && error == null) showRecents() },
+                ) { _, by -> moved += by }
+            },
     ) {
         val stretched = state.stretch && !bare
         SideEffect { engine.stretch = stretched }
@@ -529,9 +543,11 @@ private fun PictureSpec(channelId: String, modifier: Modifier) {
 @Composable
 private fun RecentBar(channels: List<Channel>, modifier: Modifier, onPick: (Channel) -> Unit) {
     val first = rememberFocus()
+    val tv = LocalUiMode.current.isTv
     Column(
-        modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))).padding(32.dp, 48.dp, 32.dp, 24.dp),
-        Arrangement.spacedBy(10.dp),
+        modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
+            .padding(if (tv) PaddingValues(32.dp, 48.dp, 32.dp, 24.dp) else PaddingValues(16.dp, 8.dp)),
+        Arrangement.spacedBy(if (tv) 10.dp else 6.dp),
     ) {
         Text("Recent channels", color = Color.White, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

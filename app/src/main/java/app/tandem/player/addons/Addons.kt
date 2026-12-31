@@ -104,6 +104,8 @@ data class Meta(
     val episodes: List<Episode>,
     /** What to ask stream add-ons for when this is a film. Catalogues with their own ids give the usual one separately. */
     val videoId: String = id,
+    /** The number The Movie Database knows it by, which some IPTV services also give. */
+    val tmdb: String? = null,
 ) {
     val year: String? get() = releaseInfo?.take(4)?.takeIf { it.toIntOrNull() != null }
 
@@ -232,6 +234,7 @@ object AddonClient {
                 )
             }.sortedWith(compareBy({ it.season }, { it.episode })),
             videoId = o["behaviorHints"].obj?.str("defaultVideoId") ?: o.str("imdb_id")?.takeIf { it.startsWith("tt") } ?: id,
+            tmdb = o.str("moviedb_id") ?: id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':'),
         )
     }
 
