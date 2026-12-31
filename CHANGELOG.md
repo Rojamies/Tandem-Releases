@@ -2,6 +2,10 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.5.6b (December 30, 2026)
+- TV: the picture size and frame rate now show in the top right corner while the channel info card is open.
+- TV: they appear much sooner, and update if the channel changes them while you watch.
+
 ## 0.5.6a (December 30, 2026)
 - Hide, show or rename single channels: in Edit groups, use the list button beside a group. Show all and Hide all work per group.
 - Rename groups, and go back to the original name any time.
