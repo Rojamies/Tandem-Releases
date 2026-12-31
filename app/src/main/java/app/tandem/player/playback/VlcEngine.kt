@@ -37,6 +37,7 @@ class VlcEngine(private val context: Context, private val live: Boolean = false)
     private var audioSettled = false
     private var layout: VLCVideoLayout? = null
     private var hidden = false
+    private var soundOnly = false
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val focusListener = AudioManager.OnAudioFocusChangeListener { if (it < 0) pause() }
@@ -57,7 +58,7 @@ class VlcEngine(private val context: Context, private val live: Boolean = false)
                     playing = true
                     ended = false
                     // A video that started with the screen off has nowhere to draw yet.
-                    if (hidden) player.setVideoTrackEnabled(false)
+                    if (hidden || soundOnly) player.setVideoTrackEnabled(false)
                     readTracks()
                     onReady?.invoke()
                 }
@@ -169,6 +170,17 @@ class VlcEngine(private val context: Context, private val live: Boolean = false)
         player.setVideoTrackEnabled(true)
         // A paused video has no new frame to draw, so ask for the current one again.
         view.postDelayed({ if (layout === view && !hidden && !ended && !player.isPlaying) player.time = player.time }, 500)
+    }
+
+    override fun soundOnly(on: Boolean) {
+        if (on == soundOnly) return
+        soundOnly = on
+        if (on) {
+            player.setVideoTrackEnabled(false)
+            player.detachViews()
+            layout = null
+            hidden = false
+        } else player.setVideoTrackEnabled(true)
     }
 
     private fun applyShape() {

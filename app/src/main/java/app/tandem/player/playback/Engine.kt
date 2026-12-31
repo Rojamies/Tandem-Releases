@@ -70,6 +70,11 @@ abstract class Engine {
     /** The app left the screen. */
     open fun hidePicture() {}
     open fun showPicture() {}
+    /**
+     * Stops decoding the picture and leaves the sound. A TV changes its refresh rate to suit any video that is
+     * being decoded, even one out of sight. Take [Picture] off the screen while this is on.
+     */
+    open fun soundOnly(on: Boolean) {}
 
     @Composable
     abstract fun Picture(modifier: Modifier)

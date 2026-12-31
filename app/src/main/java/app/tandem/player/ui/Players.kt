@@ -238,6 +238,9 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
         engine.onWanted = { playing = it }
         onDispose { engine.release() }
     }
+    // A TV's channel heard behind the guide is sound alone.
+    val unseen = isTv && docked
+    LaunchedEffect(engine, unseen) { engine.soundOnly(unseen) }
     // Watches the values itself, so a dropped channel also reconnects while the app is in the background,
     // where nothing is redrawn.
     // The channel last loaded, kept when the other player takes over.
@@ -390,7 +393,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
         SideEffect { engine.stretch = stretched }
         Box(Modifier.fillMaxSize(), Alignment.Center) {
             val shaped = !stretched && engine.aspect >= 1f
-            key(engine) { engine.Picture(if (shaped) Modifier.aspectRatio(engine.aspect) else Modifier.fillMaxSize()) }
+            if (!unseen) key(engine) { engine.Picture(if (shaped) Modifier.aspectRatio(engine.aspect) else Modifier.fillMaxSize()) }
         }
         if (buffering && error == null && !(docked && isTv)) CircularProgressIndicator(Modifier.align(Alignment.Center), Live)
         if (!bare && visible && error == null) {

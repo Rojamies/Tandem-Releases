@@ -160,6 +160,10 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
         else player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
     }
 
+    override fun soundOnly(on: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, on).build()
+    }
+
     override fun release() = player.release()
     override suspend fun stop() = player.stop()
 
