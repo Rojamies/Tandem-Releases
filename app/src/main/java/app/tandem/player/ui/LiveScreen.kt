@@ -61,6 +61,7 @@ import app.tandem.player.graph
 import app.tandem.player.iptv.Channel
 import app.tandem.player.iptv.LiveState
 import app.tandem.player.iptv.Program
+import app.tandem.player.iptv.YOUTUBE
 import app.tandem.player.iptv.channel
 import coil.compose.AsyncImage
 import java.util.Date
@@ -69,8 +70,9 @@ import kotlinx.coroutines.delay
 // Not text a service could use as a group's name.
 private const val ALL = "\u0000all"
 private const val FAVOURITES = "\u0000favourites"
+private const val YOUTUBE_GROUP = "\u0000youtube"
 
-private fun groupLabel(g: String, p: IptvPlaylist) = when (g) { ALL -> "All channels"; FAVOURITES -> "Favourites"; else -> p.groupName(g) }
+private fun groupLabel(g: String, p: IptvPlaylist) = when (g) { ALL -> "All channels"; FAVOURITES -> "Favourites"; YOUTUBE_GROUP -> "YouTube"; else -> p.groupName(g) }
 
 @Composable
 fun LiveScreen(nav: Nav) {
@@ -116,13 +118,16 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val lives by graph.iptv.state.collectAsState()
     val wide = LocalUiMode.current.wide
     var picked by rememberSaveable { mutableStateOf(if (store.channels.any { it in live.byId }) FAVOURITES else ALL) }
-    val all = remember(live, playlist.hidden, playlist.hiddenChannels) {
+    val youtube = (lives[YOUTUBE] as? LiveState.Ready)?.channels.orEmpty()
+    val own = remember(live, playlist.hidden, playlist.hiddenChannels) {
         live.channels.filter { it.group !in playlist.hidden && it.id !in playlist.hiddenChannels }
     }
+    // YouTube streams come first, so that up and down move between them and the service's channels.
+    val all = remember(own, youtube) { youtube + own }
     // A group whose channels are all hidden goes too.
-    val groups = remember(all, playlist) {
-        val used = all.mapTo(HashSet()) { it.group }
-        listOf(FAVOURITES, ALL) + playlist.visible(live.groups).filter { it in used }
+    val groups = remember(own, youtube.isEmpty(), playlist) {
+        val used = own.mapTo(HashSet()) { it.group }
+        listOfNotNull(FAVOURITES, ALL, YOUTUBE_GROUP.takeIf { youtube.isNotEmpty() }) + playlist.visible(live.groups).filter { it in used }
     }
     val group = picked.takeIf { it in groups } ?: ALL
     // Favourites are read when the list opens, so un-starring one doesn't make it vanish mid-browse.
@@ -130,7 +135,8 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
         when {
             group == ALL -> all
             group == FAVOURITES -> graph.store.state.value.channels.mapNotNull(lives::channel)
-            else -> all.filter { it.group == group }
+            group == YOUTUBE_GROUP -> youtube
+            else -> own.filter { it.group == group }
         }
     }
     var focused by remember { mutableStateOf<Channel?>(null) }

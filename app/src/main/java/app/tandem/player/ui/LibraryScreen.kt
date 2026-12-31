@@ -1,5 +1,6 @@
 package app.tandem.player.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,12 +21,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.tandem.player.data.TitleSort
 import app.tandem.player.data.sorted
 import app.tandem.player.graph
 import app.tandem.player.iptv.LiveState
 import app.tandem.player.iptv.channel
+import app.tandem.player.iptv.offlineYouTube
 
 private enum class Kind(val label: String) { MOVIES("Movies"), SHOWS("TV shows"), CHANNELS("TV channels") }
 
@@ -37,7 +40,12 @@ fun LibraryScreen(nav: Nav) {
     var kind by rememberSaveable { mutableStateOf(Kind.MOVIES) }
     val titles = state.sorted(state.titles.filter { (it.type == "movie") == (kind == Kind.MOVIES) }, state.titleSort)
     var sorting by remember { mutableStateOf(false) }
-    val channels = remember(state.channels, lives) { state.channels.mapNotNull(lives::channel) }
+    // YouTube favourites stay listed between streams; only those on now can be played.
+    val favourites = remember(state.channels, lives, state.youtubeChannels) {
+        state.channels.mapNotNull { lives.channel(it) ?: offlineYouTube(it, state.youtubeChannels) }
+    }
+    val channels = favourites.filter { it.url.isNotEmpty() }
+    val context = LocalContext.current
 
     LazyVerticalGrid(
         if (kind == Kind.CHANNELS) GridCells.Adaptive(if (LocalUiMode.current.isTv) 420.dp else 320.dp)
@@ -51,18 +59,23 @@ fun LibraryScreen(nav: Nav) {
             }
         }
         if (kind == Kind.CHANNELS) {
-            if (channels.size > 1) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (favourites.size > 1) item(span = { GridItemSpan(maxLineSpan) }) {
                 Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) }
             }
-            if (channels.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (favourites.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 when {
                     state.channels.isEmpty() -> Notice("No favourite channels yet", "In Live TV, use the star beside a channel to keep it here.", Modifier.fillMaxWidth())
                     lives.values.any { it is LiveState.Loading } -> Busy("Loading channels…", Modifier.fillMaxWidth())
                     else -> Notice("Your favourite channels didn't load", "Check your IPTV services in Settings.", Modifier.fillMaxWidth())
                 }
             }
-            itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
-                ChannelRow(c, true, i == 0, {}, state.playlists.takeIf { it.size > 1 }?.firstOrNull { it.id == c.playlist }?.name) { nav.open(Screen.LivePlayer(channels, i)) }
+            itemsIndexed(favourites, key = { _, c -> c.id }) { i, c ->
+                val off = c.url.isEmpty()
+                val from = if (off) "Not live" else state.playlists.takeIf { it.size > 1 }?.firstOrNull { it.id == c.playlist }?.name
+                ChannelRow(c, true, i == 0, {}, from) {
+                    if (off) Toast.makeText(context, "${c.name} isn't live right now.", Toast.LENGTH_SHORT).show()
+                    else nav.open(Screen.LivePlayer(channels, channels.indexOfFirst { it.id == c.id }))
+                }
             }
         } else {
             if (titles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {

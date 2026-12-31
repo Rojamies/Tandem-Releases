@@ -5,6 +5,7 @@ import app.tandem.player.addons.Meta
 import app.tandem.player.data.AppState
 import app.tandem.player.data.Mark
 import app.tandem.player.data.Progress
+import app.tandem.player.data.continueId
 import app.tandem.player.data.watch
 import app.tandem.player.data.watchState
 
@@ -15,8 +16,10 @@ import app.tandem.player.data.watchState
 fun continueCandidates(state: AppState): List<Progress> = state.progress.filter { p ->
     val mark = state.marks[p.key]
     watchState(p, mark).resume != null || p.finished && (mark == null || mark.watched || p.updatedAt > mark.at)
-}.distinctBy { if (it.type == "movie") it.key else it.metaId }
+}.distinctBy { it.continueId }
     .filterNot { it.type == "movie" && it.finished }
+    // After one entry per show is picked, so that an older episode doesn't take a removed one's place.
+    .filterNot { (state.dismissed[it.continueId] ?: 0) >= it.updatedAt }
 
 /** The first episode after [finished] that is out by [today] and not watched yet. */
 fun nextToWatch(meta: Meta, finished: String, state: AppState, today: String): Episode? {

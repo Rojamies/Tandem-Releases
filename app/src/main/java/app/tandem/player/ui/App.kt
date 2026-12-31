@@ -69,6 +69,7 @@ import app.tandem.player.addons.Episode
 import app.tandem.player.addons.Meta
 import app.tandem.player.addons.Subtitle
 import app.tandem.player.iptv.Channel
+import app.tandem.player.iptv.isYouTube
 import kotlin.math.roundToInt
 
 enum class Tab(val label: String, val icon: ImageVector, val accent: Color) {
@@ -106,6 +107,8 @@ sealed class Screen(val key: String) {
         /** The channels that up and down move through, and the one that's on. */
         var channels by mutableStateOf(channels)
         var index by mutableIntStateOf(start.coerceIn(channels.indices))
+        /** Whether YouTube's player is on, which has to stay in full view. */
+        val youtube: Boolean get() = this.channels[index].isYouTube
     }
     /** Adds a playlist, or edits the one with this id. */
     class IptvLogin(val id: String?) : Screen("iptv/$id")
@@ -152,7 +155,8 @@ class Nav {
         val s = stack.lastOrNull()
         // On a TV, a live channel carries on unheard from view while the guide is browsed.
         val listen = isTv && s is Screen.LivePlayer && tab == Tab.LIVE
-        if (listen || dock && (s is Screen.Vod || s is Screen.LivePlayer)) mini = s
+        val youtube = s is Screen.LivePlayer && s.youtube
+        if (!youtube && (listen || dock && (s is Screen.Vod || s is Screen.LivePlayer))) mini = s
         if (s is Screen.Vod) leavePlayer() else back()
     }
 
@@ -314,7 +318,7 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                 }
             }
             (playerOnTop ?: nav.mini)?.let { PlayerLayer(nav, it, docked = playerOnTop == null) }
-            ScreenExtras(inMenus = playerOnTop == null)
+            ScreenExtras(inMenus = playerOnTop == null, clock = (playerOnTop as? Screen.LivePlayer)?.youtube != true)
         }
     }
 }

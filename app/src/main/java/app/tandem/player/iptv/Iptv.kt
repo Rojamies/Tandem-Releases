@@ -301,6 +301,11 @@ class IptvRepository {
         names.value = channels
     }
 
+    /** YouTube streams sit beside the playlists, though there is nothing to load for them. */
+    fun youtube(channels: List<Channel>) {
+        _state.update { if (channels.isEmpty()) it - YOUTUBE else it + (YOUTUBE to LiveState.Ready(channels)) }
+    }
+
     private val entries = ConcurrentHashMap<String, Entry>()
     private val guideCache = ConcurrentHashMap<String, Pair<Long, List<Program>>>()
     private val guideSlots = Semaphore(3)

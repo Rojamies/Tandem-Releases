@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.tandem.player.graph
 import app.tandem.player.iptv.channel
+import app.tandem.player.iptv.offlineYouTube
 
 /**
  * A list people can put in their own order: by dragging on a touch screen, or on a TV by picking a
@@ -190,7 +191,7 @@ fun ChannelOrderScreen(nav: Nav) {
             }
         },
     ) { id ->
-        val c = live.channel(id)
+        val c = live.channel(id) ?: offlineYouTube(id, state.youtubeChannels)
         // A favourite whose service isn't loaded still keeps its place.
         FocusCard({}, Modifier.weight(1f), focusKey = "ch:$id", initial = id == state.channels.first(), grow = false) {
             Row(Modifier.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

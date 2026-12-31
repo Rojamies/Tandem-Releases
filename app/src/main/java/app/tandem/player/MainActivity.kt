@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
                     val top = nav.stack.lastOrNull()
                     val waiting = s.holdRefresh && (top is Screen.Vod || top is Screen.LivePlayer)
                     if (s.refreshMinutes > 0 && !waiting) graph.iptv.refreshStale(s.refreshMinutes * 60_000L)
+                    graph.youtube.check()
                     delay(15_000)
                 }
             }

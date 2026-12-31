@@ -59,6 +59,13 @@ import app.tandem.player.iptv.LiveState
 import app.tandem.player.playback.AudioLanguage
 import app.tandem.player.playback.EngineKind
 import java.util.UUID
+import app.tandem.player.data.UserError
+import app.tandem.player.iptv.channel
+import app.tandem.player.iptv.lookUpYouTube
+import app.tandem.player.iptv.youtubeId
+import app.tandem.player.iptv.YOUTUBE
+import app.tandem.player.iptv.findYouTubeChannel
+import app.tandem.player.iptv.youtubeChannelRef
 
 @Composable
 internal fun Section(title: String, accent: Color, content: @Composable ColumnScope.() -> Unit) =
@@ -114,6 +121,9 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
     val addonErrors by graph.addons.errors.collectAsState()
     val actions = rememberActions()
     var link by rememberSaveable { mutableStateOf("") }
+    var stream by rememberSaveable { mutableStateOf("") }
+    // Not kept with the screen's saved state, which is written to disk in the clear.
+    var apiKey by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<IptvPlaylist?>(null) }
 
     fun addAddon() {
@@ -158,6 +168,69 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                         }
                     }
                     ActionButton(if (state.playlists.isEmpty()) "Sign in" else "Add another service", { nav.open(Screen.IptvLogin(null)) }, focusKey = "add-playlist")
+                }
+                Section("YouTube livestreams (beta)", Live) {
+                    Hint("Add a channel and it appears in Live TV under YouTube while it is live. A link to one livestream also works. This syncs to paired devices.")
+                    val streams by graph.youtube.streams.collectAsState()
+                    val problem by graph.youtube.problem.collectAsState()
+                    problem?.let { Text(it, color = Live, style = MaterialTheme.typography.bodySmall) }
+                    state.youtubeChannels.forEach { c ->
+                        key(c.id) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Hint(if (streams.any { it.id.substringBefore(':') == "$YOUTUBE/${c.id}" }) "Live now" else "Not live")
+                                }
+                                IconAction(Icons.Filled.Delete, "Remove", focusKey = "youtube:${c.id}") {
+                                    graph.store.update { s -> s.copy(youtubeChannels = s.youtubeChannels.filter { it.id != c.id }) }
+                                }
+                            }
+                        }
+                    }
+                    state.youtube.forEach { v ->
+                        key(v.id) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(v.channel().name, Modifier.weight(1f).padding(end = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                IconAction(Icons.Filled.Delete, "Remove", focusKey = "youtube:${v.id}") {
+                                    graph.store.update { s -> s.copy(youtube = s.youtube.filter { it.id != v.id }) }
+                                }
+                            }
+                        }
+                    }
+                    if (state.youtubeChannels.isNotEmpty()) ActionButton("Check now", { graph.youtube.check(force = true) })
+                    fun add() {
+                        if (stream.isBlank()) return
+                        actions.run("Checking…") {
+                            val id = youtubeId(stream)
+                            if (id != null) {
+                                val video = lookUpYouTube(id)
+                                graph.store.update { s -> s.copy(youtube = (s.youtube.filter { it.id != id } + video).takeLast(20)) }
+                            } else {
+                                val ref = youtubeChannelRef(stream) ?: throw UserError("Paste a channel link, an @name, or a link to a livestream.")
+                                val apiKey = graph.store.state.value.youtubeKey ?: throw UserError("Channels need a Google API key. Save one below first.")
+                                val found = findYouTubeChannel(apiKey, ref)
+                                // Each channel spends some of the daily allowance.
+                                graph.store.update { s -> s.copy(youtubeChannels = (s.youtubeChannels.filter { it.id != found.id } + found).takeLast(10)) }
+                            }
+                            stream = ""
+                        }
+                    }
+                    Field(stream, { stream = it }, "Channel or livestream link", uri = true, onDone = ::add)
+                    ActionButton("Add", ::add)
+                    if (state.youtubeKey == null) {
+                        fun save() {
+                            val typed = apiKey.trim()
+                            if (typed.isEmpty()) return
+                            graph.store.update { it.copy(youtubeKey = typed) }
+                            apiKey = ""
+                        }
+                        Field(apiKey, { apiKey = it }, "Google API key", secret = true, onDone = ::save)
+                        ActionButton("Save key", ::save)
+                    } else {
+                        Hint("Your Google API key is saved. Channels are checked every 5 minutes while Tandem is open.")
+                        ActionButton("Remove key", { graph.store.update { it.copy(youtubeKey = null) } })
+                    }
+                    Hint("Videos play in YouTube's own player, ads included, under YouTube's Terms of Service and Google's Privacy Policy.")
                 }
                 Section("Channel refresh", Live) {
                     Hint("Updates channel names, such as event channels, while the app is open.")

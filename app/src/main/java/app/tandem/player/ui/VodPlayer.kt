@@ -289,6 +289,8 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
     val canDock = !isTv && state.miniPlayer && error == null
     if (!docked) nav.CaptureKeys(onKey)
     BackHandler(!docked) { nav.exitPlayer(canDock) }
+    // On a TV, Back first puts the controls away.
+    BackHandler(!docked && isTv && controls && menu == null) { visible = false }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)

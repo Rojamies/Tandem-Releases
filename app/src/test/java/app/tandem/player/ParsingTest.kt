@@ -8,6 +8,7 @@ import app.tandem.player.data.IptvPlaylist
 import app.tandem.player.data.IptvType
 import app.tandem.player.data.json
 import app.tandem.player.data.noting
+import app.tandem.player.data.withDismissed
 import app.tandem.player.data.obj
 import app.tandem.player.iptv.Channel
 import app.tandem.player.iptv.LiveState
@@ -141,5 +142,74 @@ class ParsingTest {
         assertEquals(listOf("News", "sport"), listOf("sport", "news").noting(" News "))
         assertEquals(listOf("a"), listOf("a").noting("  "))
         assertEquals(10, (1..10).map { "$it" }.noting("new").size)
+    }
+}
+
+class YouTubeTest {
+    @Test
+    fun `video ids are read from the ways YouTube links are shared`() {
+        val id = "abc_DEF-123"
+        listOf(
+            "https://www.youtube.com/watch?v=$id",
+            "https://m.youtube.com/watch?app=desktop&v=$id&t=5",
+            "https://youtu.be/$id?si=xyz",
+            "https://www.youtube.com/live/$id?feature=share",
+            "Watch this https://youtube.com/shorts/$id now",
+        ).forEach { assertEquals(it, id, app.tandem.player.iptv.youtubeId(it)) }
+        assertNull(app.tandem.player.iptv.youtubeId("https://www.youtube.com/@SomeChannel/live"))
+        assertNull(app.tandem.player.iptv.youtubeId("https://youtu.be/${id}extra"))
+    }
+}
+
+class YouTubeLiveTest {
+    @Test
+    fun `channels are read from handles and links`() {
+        fun ref(s: String) = app.tandem.player.iptv.youtubeChannelRef(s)
+        assertEquals("forHandle" to "@some.name", ref("@some.name"))
+        assertEquals("forHandle" to "@SomeName", ref("https://youtube.com/@SomeName?si=abc"))
+        assertEquals("id" to "UCabcdefghijklmnopqrstuv", ref("https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv/live"))
+        assertNull(ref("some words"))
+    }
+
+    @Test
+    fun `the list of livestreams is named after the channel`() {
+        assertEquals("UULVabc", app.tandem.player.iptv.liveList("UCabc"))
+    }
+
+    @Test
+    fun `only streams that are on now count`() {
+        val answer = json.parseToJsonElement(
+            """{"items":[
+                {"id":"a","snippet":{"channelId":"c","title":"On","liveBroadcastContent":"live"}},
+                {"id":"b","snippet":{"channelId":"c","title":"Later","liveBroadcastContent":"upcoming"}},
+                {"id":"d","snippet":{"channelId":"c","title":"Video","liveBroadcastContent":"none"}}
+            ]}""",
+        )
+        assertEquals(listOf(app.tandem.player.iptv.LiveVideo("c", "a", "On")), app.tandem.player.iptv.liveVideos(answer))
+    }
+}
+
+class DismissTest {
+    private val episode = app.tandem.player.data.Progress(
+        key = "tt1:1:2", title = "Show", type = "series", metaId = "tt1", positionMs = 60_000, durationMs = 600_000, updatedAt = 100,
+    )
+    private val earlier = episode.copy(key = "tt1:1:1", updatedAt = 50)
+    private val watching = app.tandem.player.data.AppState(progress = listOf(episode, earlier))
+
+    private fun keys(s: app.tandem.player.data.AppState) = app.tandem.player.ui.continueCandidates(s).map { it.key }
+
+    @Test
+    fun `a removed show stays off until it is played again`() {
+        val removed = watching.withDismissed(episode, 200)
+        assertEquals(emptyList<String>(), keys(removed))
+        assertEquals("the place is kept", 2, removed.progress.size)
+        assertEquals(listOf(episode.key), keys(removed.copy(progress = listOf(episode.copy(updatedAt = 300), earlier))))
+    }
+
+    @Test
+    fun `syncing with a device that still lists it does not bring it back`() {
+        val removed = watching.withDismissed(episode, 200)
+        assertEquals(emptyList<String>(), keys(app.tandem.player.data.merge(removed, watching, true)))
+        assertEquals(emptyList<String>(), keys(app.tandem.player.data.merge(watching, removed, false)))
     }
 }

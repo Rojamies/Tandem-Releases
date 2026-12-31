@@ -104,6 +104,14 @@ fun AppState.sorted(titles: List<SavedTitle>, sort: TitleSort): List<SavedTitle>
     }
 }
 
+/** A YouTube livestream added to Live TV. */
+@Serializable
+data class YouTubeLink(val id: String, val name: String, val author: String = "", val thumbnail: String? = null)
+
+/** A YouTube channel to show in Live TV while it streams. [uploads] is the list of its videos. */
+@Serializable
+data class YouTubeChannel(val id: String, val name: String, val uploads: String, val logo: String? = null)
+
 /** A film or show the person marked as a favourite. */
 @Serializable
 data class SavedTitle(val id: String, val type: String, val name: String, val poster: String? = null, val year: String? = null)
@@ -154,6 +162,13 @@ fun watchState(progress: Progress?, mark: Mark?): WatchState {
     )
 }
 
+/** What Continue watching lists once: a film, or a whole show. */
+val Progress.continueId: String get() = if (type == "movie") key else metaId
+
+/** Takes it off Continue watching, keeping where it was up to. The newest 500 are remembered. */
+fun AppState.withDismissed(p: Progress, now: Long): AppState =
+    copy(dismissed = (dismissed - p.continueId + (p.continueId to maxOf(now, p.updatedAt))).entries.toList().takeLast(500).associate { it.key to it.value })
+
 fun AppState.watch(key: String): WatchState = watchState(progress.firstOrNull { it.key == key }, marks[key])
 
 fun AppState.withProgress(p: Progress): AppState = copy(
@@ -183,9 +198,19 @@ data class AppState(
     val progress: List<Progress> = emptyList(),
     /** By video id, as in [Progress.key]. Combined between devices like the history, newest first. */
     val marks: Map<String, Mark> = emptyMap(),
+    /**
+     * When each film or show was taken off Continue watching, by [continueId]. Playing it again brings it back.
+     * Combined between devices like the history, newest first.
+     */
+    val dismissed: Map<String, Long> = emptyMap(),
     val autoplayNext: Boolean = true,
     /** Read-only GitHub token for update checks, needed while the repository is private. */
     val githubToken: String? = null,
+    /** YouTube livestreams shown in Live TV. */
+    val youtube: List<YouTubeLink> = emptyList(),
+    val youtubeChannels: List<YouTubeChannel> = emptyList(),
+    /** The person's own Google API key, for finding out which channels are live. */
+    val youtubeKey: String? = null,
     /** When each synced part last changed, by [Section] name. */
     val changed: Map<String, Long> = emptyMap(),
     // The rest belongs to this device and is never sent.
@@ -268,6 +293,10 @@ enum class Section(val read: (AppState) -> Any?, val copy: (from: AppState, to: 
     PREFERENCES({ it.autoplayNext }, { f, t -> t.copy(autoplayNext = f.autoplayNext) }),
     UPDATES({ it.githubToken }, { f, t -> t.copy(githubToken = f.githubToken) }),
     VOD_FILTER({ it.vodFilter }, { f, t -> t.copy(vodFilter = f.vodFilter) }),
+    YOUTUBE(
+        { Triple(it.youtube, it.youtubeChannels, it.youtubeKey) },
+        { f, t -> t.copy(youtube = f.youtube, youtubeChannels = f.youtubeChannels, youtubeKey = f.youtubeKey) },
+    ),
 }
 
 /**
@@ -311,7 +340,9 @@ fun merge(mine: AppState, theirs: AppState, theirsWinTies: Boolean): AppState {
         val m = marks[key]
         if (m == null || t.at > m.at || theirsWinTies && t.at == m.at) marks[key] = t
     }
-    return out.copy(progress = progress, marks = marks)
+    val dismissed = mine.dismissed.toMutableMap()
+    for ((id, at) in theirs.dismissed) if (at > (dismissed[id] ?: 0)) dismissed[id] = at
+    return out.copy(progress = progress, marks = marks, dismissed = dismissed)
 }
 
 /** What is sent: everything except what belongs to one device. */
@@ -360,6 +391,10 @@ class Store(context: Context) {
     }
 
     fun watched(channelId: String) = update { s -> s.copy(recent = (listOf(channelId) + (s.recent - channelId)).take(6)) }
+
+    fun dismiss(p: Progress) = update { it.withDismissed(p, System.currentTimeMillis()) }
+
+    fun forgetRecent(channelId: String) = update { s -> s.copy(recent = s.recent - channelId) }
 
     fun noteSearch(text: String) = update { s -> s.copy(searches = s.searches.noting(text)) }
 

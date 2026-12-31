@@ -45,7 +45,7 @@ fun rememberTimeFormat(): java.text.DateFormat {
 
 /** The clock and version number that a TV can lay over everything. Neither takes focus or presses. */
 @Composable
-fun ScreenExtras(inMenus: Boolean) {
+fun ScreenExtras(inMenus: Boolean, clock: Boolean = true) {
     if (!LocalUiMode.current.isTv) return
     val state by graph.store.state.collectAsState()
     val shadow = Shadow(Color.Black, blurRadius = 6f)
@@ -68,7 +68,7 @@ fun ScreenExtras(inMenus: Boolean) {
 
     val version = state.showVersion && inMenus
     Box(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp)) {
-        if (state.showClock && state.clockPlace != ClockPlace.BOTTOM_RIGHT) Box(
+        if (clock && state.showClock && state.clockPlace != ClockPlace.BOTTOM_RIGHT) Box(
             Modifier.align(
                 when (state.clockPlace) {
                     ClockPlace.TOP_LEFT -> Alignment.TopStart
@@ -80,7 +80,7 @@ fun ScreenExtras(inMenus: Boolean) {
         ) { Clock() }
         // The two share the bottom right corner, with the version underneath.
         Column(Modifier.align(Alignment.BottomEnd), Arrangement.spacedBy(2.dp), Alignment.End) {
-            if (state.showClock && state.clockPlace == ClockPlace.BOTTOM_RIGHT) Clock()
+            if (clock && state.showClock && state.clockPlace == ClockPlace.BOTTOM_RIGHT) Clock()
             if (version) Text(
                 "Tandem ${BuildConfig.VERSION_NAME}" + if (BuildConfig.TEST_BUILD) " · test ${BuildConfig.BUILD}" else "",
                 color = Muted, style = MaterialTheme.typography.labelSmall.copy(shadow = shadow),

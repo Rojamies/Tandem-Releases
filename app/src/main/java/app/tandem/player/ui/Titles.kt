@@ -117,7 +117,7 @@ fun HomeScreen(nav: Nav) {
     val state by graph.store.state.collectAsState()
     val lives by graph.iptv.state.collectAsState()
     val addons by graph.addons.addons.collectAsState()
-    val candidates = remember(state.progress, state.marks) { continueCandidates(state).take(30) }
+    val candidates = remember(state.progress, state.marks, state.dismissed) { continueCandidates(state).take(30) }
     LaunchedEffect(candidates, state.marks, addons) {
         if (addons.isEmpty()) return@LaunchedEffect
         for (p in candidates.filter { it.finished }) {
@@ -176,7 +176,7 @@ fun HomeScreen(nav: Nav) {
                         // Without the last stream, the list comes up.
                         Choice("Choose another stream") { actions.run("Opening…") { resume(nav, p.copy(source = null), episodeId) } },
                         Choice(if (p.type == "movie") "Movie details" else "All episodes") { nav.open(Screen.Details(p.type, p.metaId)) },
-                    ) + watchChoices(watch, key)
+                    ) + watchChoices(watch, key) + Choice("Remove from Continue watching") { graph.store.dismiss(p) }
                     if (menu) ChoiceMenu(listOf(p.title, subtitle).filter { it.isNotEmpty() }.joinToString(" "), choices) { menu = false }
                 }
             }
@@ -184,7 +184,9 @@ fun HomeScreen(nav: Nav) {
         if (recent.isNotEmpty()) item("recent") {
             TitleRow("Recent channels") {
                 items(recent, key = { it.id }) { c ->
-                    FocusCard({ nav.open(Screen.LivePlayer(recent, recent.indexOf(c))) }, Modifier.width(150.dp), focusKey = "recent:${c.id}") {
+                    var menu by remember { mutableStateOf(false) }
+                    if (menu) ChoiceMenu(c.name, listOf(Choice("Remove from Recent channels") { graph.store.forgetRecent(c.id) })) { menu = false }
+                    FocusCard({ nav.open(Screen.LivePlayer(recent, recent.indexOf(c))) }, Modifier.width(150.dp), focusKey = "recent:${c.id}", onLongClick = { menu = true }) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                             ChannelLogo(c, Modifier.height(48.dp).fillMaxWidth())
                             Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

@@ -1,2 +1,3 @@
 # VLC's native code calls these by name.
--keep class org.videolan.libvlc.** { *; }
+-keep class org.videolan.libvlc.** { *; }# The YouTube player's page calls these by name.
+-keepclassmembers class app.tandem.player.playback.** { @android.webkit.JavascriptInterface <methods>; }

@@ -70,6 +70,7 @@ fun explain(e: PlaybackException) = when (e.errorCode) {
 class ExoEngine(context: Context, private val live: Boolean = false) : Engine() {
     private val playback = Playback(context, live)
     private val player = playback.player
+    private var held = false
 
     init {
         player.addListener(object : Player.Listener {
@@ -85,6 +86,17 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 stalled = playWhenReady && player.playbackState == Player.STATE_BUFFERING
                 onWanted?.invoke(playWhenReady)
+            }
+            // A call or voice assistant holds live TV without a pause, and it would carry on from there.
+            override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+                if (!live) return
+                if (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
+                    held = true
+                    onWanted?.invoke(false)
+                } else if (held) {
+                    held = false
+                    if (player.playWhenReady) onWanted?.invoke(true)
+                }
             }
             override fun onPlayerError(e: PlaybackException) {
                 if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
