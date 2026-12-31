@@ -20,6 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -179,17 +184,25 @@ class VodRepository(private val folder: File, private val iptv: IptvRepository) 
             } else {
                 library.find(wanted, movie = false)
                     .filter { it.group !in p.hiddenShowGroups && filter.allows(it.name, it.group, preferred) }
-                    .flatMap { show ->
-                        episodesOf(p, library, show).filter { it.season == season && it.episode == episode }
-                            // Listed under the show's name, which is what carries from one episode to the next.
-                            .map { show.copy(url = it.url ?: XtreamSource(p.config).episodeLink(it), headers = it.headers) }
+                    .let { shows ->
+                        // Each version of a show is asked about separately, a few at once so none waits for the rest.
+                        val slots = Semaphore(4)
+                        coroutineScope {
+                            shows.map { show ->
+                                async {
+                                    slots.withPermit { episodesOf(p, library, show) }.filter { it.season == season && it.episode == episode }
+                                        // Listed under the show's name, which is what carries from one episode to the next.
+                                        .map { show.copy(url = it.url ?: XtreamSource(p.config).episodeLink(it), headers = it.headers) }
+                                }
+                            }.awaitAll().flatten()
+                        }
                     }
             }
         }
 }
 
 /** The lists an Xtream service gives, read as they arrive since they can be very long. */
-internal suspend fun XtreamSource.library(account: String): VodLibrary {
+internal suspend fun XtreamSource.library(account: String): VodLibrary = coroutineScope {
     suspend fun categories(action: String) = getJson(api(action)).arr.mapNotNull { it.obj }
         .associate { it.str("category_id").orEmpty() to it.str("category_name").orEmpty() }
 
@@ -198,15 +211,16 @@ internal suspend fun XtreamSource.library(account: String): VodLibrary {
             JsonReader(r.body!!.charStream().buffered()).use { readItems(it, idKey, groups) }
         }
 
-    val movieGroups = categories("get_vod_categories")
-    val showGroups = categories("get_series_categories")
-    val movies = items("get_vod_streams", "stream_id", movieGroups)
-    val shows = items("get_series", "series_id", showGroups)
+    // Movies and shows side by side, which is about as long as the bigger of the two takes.
+    val movieList = async { categories("get_vod_categories").let { it to items("get_vod_streams", "stream_id", it) } }
+    val showList = async { categories("get_series_categories").let { it to items("get_series", "series_id", it) } }
+    val (movieGroups, movies) = movieList.await()
+    val (showGroups, shows) = showList.await()
     fun order(groups: Map<String, String>, used: List<VodItem>): List<String> {
         val present = used.mapTo(LinkedHashSet()) { it.group }
         return (groups.values.filter { it in present } + present).distinct()
     }
-    return VodLibrary(movies, shows, order(movieGroups, movies), order(showGroups, shows), at = System.currentTimeMillis(), account = account)
+    VodLibrary(movies, shows, order(movieGroups, movies), order(showGroups, shows), at = System.currentTimeMillis(), account = account)
 }
 
 private fun readItems(r: JsonReader, idKey: String, groups: Map<String, String>): List<VodItem> {
