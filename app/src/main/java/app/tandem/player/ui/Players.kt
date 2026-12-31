@@ -58,16 +58,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MimeTypes
+import app.tandem.player.data.ClockPlace
 import app.tandem.player.data.RemoteButton
 import app.tandem.player.graph
 import app.tandem.player.iptv.Channel
@@ -76,6 +79,7 @@ import app.tandem.player.playback.Engine
 import app.tandem.player.playback.EngineKind
 import app.tandem.player.playback.ExoEngine
 import app.tandem.player.playback.Source
+import app.tandem.player.playback.VideoStats
 import app.tandem.player.playback.VlcEngine
 import app.tandem.player.playback.videoSpec
 import app.tandem.player.playback.vlcCanSend
@@ -297,18 +301,40 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             }
         }
     }
-    // Notes the picture's size and rate, shown on the channel's card from then on.
+    // Notes the picture's size and rate, shown on the channel's info card. It keeps looking while the channel
+    // plays, as a service can change either one between programmes.
     LaunchedEffect(engine, channel.id, unseen, buffering) {
         if (!isTv || unseen || buffering) return@LaunchedEffect
-        delay(2000)
-        val first = engine.video() ?: return@LaunchedEffect
-        videoSpec(first.width, first.height, first.fps)?.let { graph.store.noteSpec(channel.id, it) }
-        if (first.fps > 0) return@LaunchedEffect
-        val from = System.nanoTime()
-        delay(6000)
-        val second = engine.video() ?: return@LaunchedEffect
-        val fps = (second.frames - first.frames) * 1e9f / (System.nanoTime() - from)
-        videoSpec(second.width, second.height, fps)?.let { graph.store.noteSpec(channel.id, it) }
+        fun note(v: VideoStats, fps: Float) {
+            videoSpec(v.width, v.height, fps)?.let { graph.store.noteSpec(channel.id, it) }
+        }
+        // Where the count of frames started, for a stream that doesn't give its rate.
+        var mark: VideoStats? = null
+        var from = 0L
+        var rated = false
+        delay(500)
+        while (true) {
+            delay(if (rated) 3000 else 250)
+            val v = engine.video()?.takeIf { it.width > 0 && it.height > 0 }
+            if (v == null || !engine.playing) {
+                mark = null
+                continue
+            }
+            if (v.fps > 0) {
+                note(v, v.fps)
+                rated = true
+                continue
+            }
+            val start = mark
+            val taken = System.nanoTime() - from
+            if (start != null && taken < 6_000_000_000L) continue
+            if (start == null) note(v, 0f) else {
+                note(v, (v.frames - start.frames) * 1e9f / taken)
+                rated = true
+            }
+            mark = v
+            from = System.nanoTime()
+        }
     }
     // Channels only passed on the way to another don't count as watched.
     LaunchedEffect(channel.id) {
@@ -450,6 +476,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
                 }
             }
             LiveInfo(channel, index, channels.size, Modifier.align(Alignment.BottomCenter))
+            if (isTv) PictureSpec(channel.id, Modifier.align(Alignment.TopEnd))
         }
         if (error != null && bare && !isTv) Text("Channel stopped", Modifier.align(Alignment.Center), color = Color.White, style = MaterialTheme.typography.bodySmall)
         recents?.takeIf { !bare }?.let { list ->
@@ -482,6 +509,22 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     }
 }
 
+/** The picture's size and rate, in the top right corner of a TV while the info card is up. */
+@Composable
+private fun PictureSpec(channelId: String, modifier: Modifier) {
+    val state by graph.store.state.collectAsState()
+    val spec = state.specs[channelId] ?: return
+    // A clock in the same corner keeps its place, with this underneath.
+    val clock = if (state.showClock && state.clockPlace == ClockPlace.TOP_RIGHT)
+        with(LocalDensity.current) { (state.clockSize.sp * 1.2f).sp.toDp() } + 4.dp else 0.dp
+    Text(
+        spec,
+        modifier.padding(start = 20.dp, top = 10.dp + clock, end = 20.dp)
+            .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+        color = Color.White, style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
 /** The channels watched before this one, to pick from without leaving the picture. */
 @Composable
 private fun RecentBar(channels: List<Channel>, modifier: Modifier, onPick: (Channel) -> Unit) {
@@ -509,7 +552,6 @@ private fun RecentBar(channels: List<Channel>, modifier: Modifier, onPick: (Chan
 @Composable
 private fun LiveInfo(c: Channel, index: Int, total: Int, modifier: Modifier) {
     val guide = rememberGuide(c, wait = 0)
-    val tv = LocalUiMode.current.isTv
     val now = System.currentTimeMillis()
     val time = rememberTimeFormat()
     val on = guide.firstOrNull { it.isOn(now) }
@@ -527,10 +569,6 @@ private fun LiveInfo(c: Channel, index: Int, total: Int, modifier: Modifier) {
             else Spacer(Modifier.height(4.dp))
             Text(next?.let { "${time.format(java.util.Date(it.start))}  ${it.title}" } ?: " ", color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        // A set width on a TV, so the rest doesn't shift when the picture's size becomes known.
-        Column(if (tv) Modifier.width(110.dp) else Modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (tv) graph.store.state.collectAsState().value.specs[c.id]?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall) }
-            Text("${index + 1} of $total", color = Muted, style = MaterialTheme.typography.bodySmall)
-        }
+        Text("${index + 1} of $total", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 }

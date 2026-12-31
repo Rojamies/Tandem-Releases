@@ -109,6 +109,10 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
         })
     }
 
+    init {
+        player.setVideoFrameMetadataListener { timeUs, _, _, _ -> stamp(timeUs) }
+    }
+
     private fun readInfo() {
         val f = player.videoFormat ?: return
         info = "${f.width}×${f.height} ${f.sampleMimeType.orEmpty().substringAfter('/').uppercase()}".trim()
@@ -124,10 +128,25 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
         when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null },
     ).joinToString(" · ")
 
+    // Live streams seldom say their frame rate, but the times of the frames give it away. Each batch of them is
+    // read afresh, so a change part way through is noticed.
+    private val stamps = LongArray(31)
+    private var stamped = 0
+    @Volatile private var measured = 0f
+
+    private fun stamp(timeUs: Long) {
+        if (stamped >= stamps.size) stamped = 0
+        stamps[stamped++] = timeUs
+        if (stamped < stamps.size) return
+        // The middle gap, so a dropped frame or a jump in the stream doesn't count.
+        val gap = LongArray(stamps.size - 1) { stamps[it + 1] - stamps[it] }.apply { sort() }[(stamps.size - 1) / 2]
+        if (gap > 0) measured = 1_000_000f / gap
+    }
+
     override fun video(): VideoStats? {
         val f = player.videoFormat ?: return null
         val frames = player.videoDecoderCounters?.let { it.renderedOutputBufferCount + it.droppedBufferCount } ?: 0
-        return VideoStats(f.width, f.height, f.frameRate.coerceAtLeast(0f), frames)
+        return VideoStats(f.width, f.height, if (f.frameRate > 0) f.frameRate else measured, frames)
     }
 
     override val position: Long get() = player.currentPosition
@@ -137,6 +156,8 @@ class ExoEngine(context: Context, private val live: Boolean = false) : Engine() 
         playback.source.setDefaultRequestProperties(source.headers)
         error = null
         silent = false
+        stamped = 0
+        measured = 0f
         player.setMediaItem(MediaItem.Builder().setUri(source.url).setMimeType(source.mime).setSubtitleConfigurations(source.subtitles.map(::subtitleTrack)).build())
         if (startMs > 0) player.seekTo(startMs)
         player.prepare()
