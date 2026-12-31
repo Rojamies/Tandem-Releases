@@ -2,6 +2,14 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.6.0: Search Overhaul (December 30, 2026)
+- A new Search tab finds live channels, movies and TV shows in one go, and replaces the old search boxes.
+- Recent searches, which you can remove one at a time or all at once.
+- Hidden channels and groups stay out of search results.
+- TV: voice search, where the TV supports it. You can turn it off under Settings > Appearance.
+- The Movies & TV tab is gone. Each movie and show row on Home loops, with a See all card that opens the full list and its genres.
+- TV: on those looping rows, press Back to reach the tabs.
+
 ## 0.5.6b (December 30, 2026)
 - TV: the picture size and frame rate now show in the top right corner while the channel info card is open.
 - TV: they appear much sooner, and update if the channel changes them while you watch.
