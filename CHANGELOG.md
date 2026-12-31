@@ -5,9 +5,13 @@ What changed in each version of Tandem, newest first. Download the latest from [
 ## 0.5.6a (December 30, 2026)
 - Hide, show or rename single channels: in Edit groups, use the list button beside a group. Show all and Hide all work per group.
 - Rename groups, and go back to the original name any time.
-- A frozen live channel reloads after 5 seconds. You can change this under Settings > Live TV.
 - TV: Back closes the channel info card before leaving the stream.
-- TV: the channel info card shows the picture size and frame rate, once the channel has played, and no longer shifts as the guide loads.
+- TV: the channel info card no longer shifts as the guide loads.
+- TV: the picture size and frame rate now show only on the channel info card, not on channel cards in the guide.
+
+## 0.5.6 (not released on its own; included in 0.5.6a)
+- A frozen live channel reloads after 5 seconds. You can change this under Settings > Live TV.
+- TV: picture size and frame rate shown for channels you have played.
 - TV: holding OK brings up the watched options again, on shows too.
 - TV: returning to the channel you are playing no longer reloads it.
 - TV: hold Back in the guide to return to the playing channel.
