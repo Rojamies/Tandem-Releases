@@ -2,6 +2,9 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.5.5a (December 30, 2026)
+- TV: going back to the guide from a live channel no longer changes the screen's refresh rate or blanks the picture.
+
 ## 0.5.5 (December 30, 2026)
 - TV: the tabs and channel groups slide away once you're past them, leaving wider channel cards.
 - TV: a live channel keeps playing while you browse the guide.
