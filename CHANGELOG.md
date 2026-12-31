@@ -2,6 +2,10 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.0a (December 31, 2026)
+
+- Movies and episodes from your IPTV service load faster the first time.
+
 ## 0.7.0: IPTV Movies & Shows (December 31, 2026)
 
 ### Movies and shows from your IPTV service
