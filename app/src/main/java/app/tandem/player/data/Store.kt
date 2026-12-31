@@ -182,6 +182,12 @@ fun AppState.withWatched(keys: List<String>, watched: Boolean, now: Long): AppSt
     marks = marks + keys.associateWith { Mark(watched, now) },
 )
 
+/**
+ * YouTube lets no app choose a resolution, but its player picks one to suit its own size. So it is laid
+ * out [height] pixels tall, whatever room it has, and then scaled to fit. Zero leaves it as it is.
+ */
+enum class YouTubeQuality(val label: String, val height: Int) { AUTO("Auto", 0), HIGHER("Higher", 1440), LOWER("Lower", 480) }
+
 @Serializable
 data class AppState(
     val playlists: List<IptvPlaylist> = emptyList(),
@@ -214,6 +220,8 @@ data class AppState(
     /** When each synced part last changed, by [Section] name. */
     val changed: Map<String, Long> = emptyMap(),
     // The rest belongs to this device and is never sent.
+    /** TVs: the quality asked of YouTube's player. */
+    val youtubeQuality: YouTubeQuality = YouTubeQuality.AUTO,
     /** The player for movies and shows. */
     val engine: EngineKind = EngineKind.VLC,
     /** The player for live TV. */
@@ -355,7 +363,7 @@ fun List<String>.noting(text: String): List<String> {
 fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, liveEngine = EngineKind.EXO, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH,
     showVersion = true, showClock = false, clockSize = ClockSize.MEDIUM, clockPlace = ClockPlace.TOP_RIGHT, clockFade = ClockFade.NONE,
     timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT,
-    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true, iptvFirst = false, tapSeekSeconds = 10)
+    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true, iptvFirst = false, tapSeekSeconds = 10, youtubeQuality = YouTubeQuality.AUTO)
 
 /**
  * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in

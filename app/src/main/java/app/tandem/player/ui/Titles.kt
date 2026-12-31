@@ -45,8 +45,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tandem.player.iptv.cardName
 import app.tandem.player.addons.Addon
 import app.tandem.player.addons.AddonClient
 import app.tandem.player.addons.AddonRepository
@@ -189,7 +191,9 @@ fun HomeScreen(nav: Nav) {
                     FocusCard({ nav.open(Screen.LivePlayer(recent, recent.indexOf(c))) }, Modifier.width(150.dp), focusKey = "recent:${c.id}", onLongClick = { menu = true }) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                             ChannelLogo(c, Modifier.height(48.dp).fillMaxWidth())
-                            Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                            // With a YouTube stream in the row, every card holds its three lines.
+                            val lines = if (recent.any { it.maker != null }) 3 else 1
+                            Text(c.cardName, minLines = lines, maxLines = lines, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }

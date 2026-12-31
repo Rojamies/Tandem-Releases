@@ -149,6 +149,7 @@ fun offlineYouTube(id: String, channels: List<YouTubeChannel>): Channel? =
 fun YouTubeChannel.stream(v: LiveVideo, first: Boolean) = Channel(
     id = if (first) "$YOUTUBE/$id" else "$YOUTUBE/$id:${v.videoId}",
     name = "$name: ${v.title}",
+    maker = name,
     group = "YouTube",
     url = watchLink(v.videoId),
     logo = logo,

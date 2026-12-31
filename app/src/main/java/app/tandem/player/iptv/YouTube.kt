@@ -11,6 +11,10 @@ const val YOUTUBE = "youtube"
 
 val Channel.isYouTube: Boolean get() = playlist == YOUTUBE
 
+/** The name as a card shows it: a stream's title goes under whose it is. */
+val Channel.cardName: String
+    get() = maker?.takeIf { name.startsWith("$it: ") }?.let { "$it:\n${name.substring(it.length + 2)}" } ?: name
+
 private val videoLink = Regex("""(?:youtu\.be/|youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|live/|embed/|shorts/))([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])""")
 
 /** The video a pasted link or share message points to, or null if it isn't a link to one. */

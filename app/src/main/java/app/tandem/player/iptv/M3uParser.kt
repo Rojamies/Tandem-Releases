@@ -14,6 +14,8 @@ data class Channel(
     val headers: Map<String, String> = emptyMap(),
     /** The service's own name, which [name] replaces if the person renamed the channel. */
     val listed: String = name,
+    /** Whose stream this is, for one found on an added YouTube channel. */
+    val maker: String? = null,
 ) {
     /** The playlist this came from, once [IptvRepository] has loaded it. */
     val playlist: String get() = id.substringBefore('/')

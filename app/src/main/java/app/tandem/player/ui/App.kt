@@ -1,5 +1,10 @@
 package app.tandem.player.ui
 
+import app.tandem.player.playback.YouTubeEngine
+import app.tandem.player.graph
+import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.collectAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -318,8 +323,23 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
                 }
             }
             (playerOnTop ?: nav.mini)?.let { PlayerLayer(nav, it, docked = playerOnTop == null) }
+            WarmYouTube(free = playerOnTop == null && nav.mini == null)
             ScreenExtras(inMenus = playerOnTop == null, clock = (playerOnTop as? Screen.LivePlayer)?.youtube != true)
         }
+    }
+}
+
+/** Readies YouTube's player ahead of time, while there is something to play on it and no player is in use. */
+@Composable
+private fun WarmYouTube(free: Boolean) {
+    val streams by graph.youtube.streams.collectAsState()
+    val state by graph.store.state.collectAsState()
+    val wanted = streams.isNotEmpty() || state.youtube.isNotEmpty()
+    val context = LocalContext.current
+    LaunchedEffect(wanted, free) {
+        if (!wanted || !free) return@LaunchedEffect
+        delay(1000)
+        YouTubeEngine.warm(context)
     }
 }
 

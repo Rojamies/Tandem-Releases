@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tandem.player.iptv.cardName
 import app.tandem.player.addons.Addon
 import app.tandem.player.addons.AddonClient
 import app.tandem.player.addons.Catalog
@@ -266,7 +267,7 @@ private fun ChannelResult(c: Channel, favourite: Boolean, from: String?, onClick
     FocusCard(onClick, Modifier.width(170.dp), focusKey = "search/ch:${c.id}", onLongClick = { menu = true }) {
         Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             ChannelLogo(c, Modifier.height(48.dp).fillMaxWidth())
-            Text(c.name, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+            Text(c.cardName, minLines = 2, maxLines = if (c.maker != null) 3 else 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             // Held from the start, so nothing moves when the guide arrives.
             val line = listOfNotNull(from, on?.title).joinToString("  ")
             Text(line.ifEmpty { " " }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)

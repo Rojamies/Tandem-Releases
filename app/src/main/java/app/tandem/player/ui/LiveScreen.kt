@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tandem.player.iptv.cardName
 import app.tandem.player.data.IptvPlaylist
 import app.tandem.player.graph
 import app.tandem.player.iptv.Channel
@@ -249,7 +250,7 @@ fun ChannelRow(
                 ChannelLogo(c, Modifier.size(56.dp, 40.dp))
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                     // A TV's cards are wide, and event channels can still need a second line.
-                    Text(c.name, fontWeight = FontWeight.SemiBold, maxLines = if (tv) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.cardName, fontWeight = FontWeight.SemiBold, maxLines = if (c.maker != null) 3 else if (tv) 2 else 1, overflow = TextOverflow.Ellipsis)
                     val line = listOfNotNull(from, on?.title).joinToString("   ")
                     // The guide arrives after the name, so its space is held from the start and nothing moves.
                     Text(line.ifEmpty { " " }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)

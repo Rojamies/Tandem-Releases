@@ -1,5 +1,7 @@
 package app.tandem.player.ui
 
+import androidx.compose.material.icons.filled.Check
+import app.tandem.player.data.YouTubeQuality
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -73,6 +76,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MimeTypes
+import app.tandem.player.iptv.cardName
 import app.tandem.player.data.ClockPlace
 import app.tandem.player.data.RemoteButton
 import app.tandem.player.graph
@@ -267,7 +271,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
         engine.onFailed = ::failed
         (engine as? YouTubeEngine)?.let {
             it.onTouched = { if (recents != null) closeRecents() else overlayAt = System.nanoTime() }
-            it.onSwipedUp = { if (!isTv && error == null) showRecents() }
+            // Scrolling a menu keeps the title bar as it is, without bringing it out.
+            it.onDragged = { if (visible) overlayAt = System.nanoTime() }
         }
         // Audio focus and unplugged headphones pause the player by themselves.
         // Carrying on by itself would play from where it paused, so that is noted and the channel rejoined.
@@ -278,6 +283,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
         onDispose { engine.release() }
     }
     LaunchedEffect(engine, unseen) { engine.soundOnly(unseen) }
+    // Set before the first video is loaded, and again on a new choice. Phones use the player's own menu.
+    LaunchedEffect(engine, state.youtubeQuality) { if (isTv) (engine as? YouTubeEngine)?.resize(state.youtubeQuality.height) }
     // Watches the values itself, so a dropped channel also reconnects while the app is in the background,
     // where nothing is redrawn.
     // The channel last loaded, kept when the other player takes over.
@@ -301,7 +308,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             if (playerFor(current()) != kind) return@collectLatest
             // Stop at once, since many providers allow one connection; then wait out quick channel changes.
             buffering = true
-            engine.stop()
+            // YouTube's player takes the next video as it is, which spares building it again.
+            if (!youtube) engine.stop()
             delay(if (tried == 0 && again == 0) 250 else 1000)
             load(engine)
         }
@@ -377,7 +385,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     }
     LaunchedEffect(overlayAt) {
         visible = true
-        delay(5000)
+        // Longer on a phone's YouTube stream, as the player moves when the title bar goes.
+        delay(if (youtube && !isTv) 10_000 else 5000)
         visible = false
     }
     val scope = rememberCoroutineScope()
@@ -441,7 +450,31 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     /** Whether OK is down and may yet turn into a hold, and whether what follows a hold is still to be ignored. */
     var okDown by remember { mutableStateOf(false) }
     var okHeld by remember { mutableStateOf(false) }
-    fun toggleInfo() { if (visible) visible = false else overlayAt = System.nanoTime() }
+    // A TV's choice of quality for a YouTube stream, shown under the player.
+    var qualities by remember { mutableStateOf(false) }
+    var qualitiesAt by remember { mutableLongStateOf(0L) }
+    fun closeQualities() {
+        qualities = false
+        runCatching { focus.requestFocus() }
+    }
+    LaunchedEffect(channel.id, error, docked) { qualities = false }
+    LaunchedEffect(qualities, qualitiesAt) {
+        if (!qualities) return@LaunchedEffect
+        delay(10_000)
+        closeQualities()
+    }
+    fun toggleInfo() {
+        if (!visible) overlayAt = System.nanoTime()
+        else {
+            visible = false
+            // OK a second time, on a YouTube stream, offers its quality.
+            if (isTv && youtube) {
+                qualitiesAt = System.nanoTime()
+                qualities = true
+            }
+        }
+    }
+    BackHandler(!docked && qualities) { closeQualities() }
     /** Does what a remote button was given to do. False if it was given nothing. */
     fun press(button: RemoteButton): Boolean {
         val s = graph.store.state.value
@@ -475,6 +508,15 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             if (first) okHeld = false else {
                 if (!down) okHeld = false
                 return@CaptureKeys true
+            }
+        }
+        if (qualities) {
+            // Left, right and OK belong to the choices. Changing channel closes them.
+            qualitiesAt = System.nanoTime()
+            if (k.keyCode == KeyEvent.KEYCODE_CHANNEL_UP || k.keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) closeQualities()
+            when (k.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> { if (down) closeQualities(); return@CaptureKeys true }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> return@CaptureKeys false
             }
         }
         if (recents != null) {
@@ -514,8 +556,9 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
                 if (recents != null) closeRecents() else if (visible) visible = false else overlayAt = System.nanoTime()
             }
             // Phones: a swipe up brings out the recent channels.
-            .pointerInput(bare) {
-                if (isTv || bare) return@pointerInput
+            // Not on YouTube, where a drag scrolls its player's menus. Its title bar has a button instead.
+            .pointerInput(bare, youtube) {
+                if (isTv || bare || youtube) return@pointerInput
                 var moved = 0f
                 detectVerticalDragGestures(
                     onDragStart = { moved = 0f },
@@ -532,17 +575,32 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
                 TouchButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { nav.exitPlayer(false) }
                 Text(channel.name, Modifier.weight(1f).padding(horizontal = 8.dp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${index + 1} of ${channels.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                TouchButton(Icons.Filled.History, "Recent channels") { showRecents() }
                 TouchButton(Icons.Filled.KeyboardArrowDown, "Previous channel") { zap(-1) }
                 TouchButton(Icons.Filled.KeyboardArrowUp, "Next channel") { zap(1) }
             }
-            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { key(engine) { engine.Picture(Modifier.fillMaxSize()) } }
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                key(engine) { engine.Picture(Modifier.fillMaxSize()) }
+            }
             val list = recents
             if (list != null) RecentBar(list, Modifier) { c ->
                 closeRecents()
                 tune(c)
+            } else if (qualities) Row(Modifier.fillMaxWidth().padding(32.dp, 12.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                Text("Video quality", color = Color.White, fontWeight = FontWeight.Bold)
+                YouTubeQuality.entries.forEach { q ->
+                    val chosen = q == state.youtubeQuality
+                    ActionButton(q.label, {
+                        graph.store.update { it.copy(youtubeQuality = q) }
+                        closeQualities()
+                    }, icon = Icons.Filled.Check.takeIf { chosen }, initial = chosen)
+                }
             } else if (isTv && visible && error == null) Row(Modifier.fillMaxWidth().padding(32.dp, 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 ChannelLogo(channel, Modifier.size(72.dp, 40.dp))
-                Text(channel.name, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    Text(channel.cardName, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text("Press OK for video quality", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
                 Text("${index + 1} of ${channels.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         } else Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -623,13 +681,14 @@ private fun RecentBar(channels: List<Channel>, modifier: Modifier, onPick: (Chan
         Arrangement.spacedBy(if (tv) 10.dp else 6.dp),
     ) {
         Text("Recent channels", color = Color.White, fontWeight = FontWeight.Bold)
+        val lines = if (channels.any { it.maker != null }) 3 else 2
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             channels.forEachIndexed { i, c ->
                 key(c.id) {
                     FocusCard({ onPick(c) }, (if (i == 0) Modifier.focusRequester(first) else Modifier).weight(1f, fill = false).width(170.dp)) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                             ChannelLogo(c, Modifier.height(40.dp).fillMaxWidth())
-                            Text(c.name, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            Text(c.cardName, maxLines = lines, minLines = lines, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, color = Color.White, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
