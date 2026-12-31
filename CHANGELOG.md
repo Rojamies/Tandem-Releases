@@ -8,11 +8,16 @@ What changed in each version of Tandem, newest first. Download the latest from [
 - Your service's own movies and episodes now appear when you pick something to watch, on a separate IPTV tab.
 - Every version of a title is listed, with the service it comes from.
 - Works with Xtream Codes and M3U playlists. Xtream Codes finds titles more accurately.
+- Autoplay of the next episode and Continue watching work with IPTV streams too.
+- Lists are loaded shortly after the app starts. Xtream Codes lists are refreshed daily.
+- A movie your service lists without a year or an ID may not appear.
 
 ### You choose what shows up (Settings > Movies & TV)
-- Turn it off for any service.
+- Turn it off for any service, which also stops its movie and show lists from downloading.
 - Hide movie and show groups.
 - Filter out picture qualities such as 4K, other languages, and words you choose.
+- The language filter follows your preferred audio language unless you choose others.
+- Your filter settings sync between paired devices.
 - Choose which tab the stream list opens on.
 
 ### Also new
