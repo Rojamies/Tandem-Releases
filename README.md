@@ -13,6 +13,8 @@ Tandem comes with no channels, streams or stream-finding add-ons. You connect se
 - Several IPTV services side by side, through an Xtream Codes login or an M3U link.
 - Programme guide, search, favourites, and groups you can hide and sort.
 - Channel lists refresh by themselves.
+- YouTube livestreams (beta), by link or by channel, in YouTube's own player. Adding channels needs your own
+  Google API key.
 
 ### Movies & TV
 - Browse movies and shows, with streams from the Stremio-compatible add-ons you install.

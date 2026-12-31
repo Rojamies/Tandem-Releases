@@ -2,6 +2,21 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.5: YouTube Update (December 31, 2026)
+
+### YouTube livestreams (beta)
+- Watch livestreams in Live TV, under a YouTube group. Add them in Settings > Live TV.
+- Paste a link to one livestream, or add a channel to have it appear whenever it is live. Channels need your own Google API key.
+- Streams play in YouTube's own player, ads included.
+- Favorite a channel and it stays in your Library, marked Not live between streams.
+- This is a work in progress. There is no miniplayer, picture-in-picture or background play for YouTube.
+
+### Also new
+- Hold an item on Home to remove it from Continue watching or Recent channels.
+- TV: Back closes the controls of a movie or episode before leaving it.
+- A paused live channel now resumes at the live moment.
+- TV: the remote's play and pause buttons work on live channels.
+
 ## 0.7.0a (December 31, 2026)
 
 - Movies and episodes from your IPTV service load faster the first time.
