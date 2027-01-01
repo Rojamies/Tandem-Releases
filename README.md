@@ -90,6 +90,11 @@ for your own key. Without it the APK is unsigned.
 Copyright (C) 2026 Rojamies. Tandem is free software under the GNU General Public License, version 3. See
 [LICENSE](LICENSE). It comes with no warranty.
 
+**Additional permission under GNU GPL version 3 section 7.** If you modify this Program, or any covered work, by
+linking or combining it with the Google Cast SDK and the Google Play services libraries it needs (or modified
+versions of those libraries), which are covered by Google's own terms, the licensors of this Program grant you
+additional permission to convey the resulting work.
+
 ## Third-party software
 
 Uses [libVLC](https://code.videolan.org/videolan/libvlc-android) (LGPL 2.1 or later), unmodified.
