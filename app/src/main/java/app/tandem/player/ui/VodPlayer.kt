@@ -1,5 +1,14 @@
 package app.tandem.player.ui
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.focusable
 import app.tandem.player.cast.CastPanel
 import app.tandem.player.cast.CastMedia
 import app.tandem.player.cast.CastButton
@@ -40,8 +49,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -131,6 +138,8 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
 
     /** Waiting for the next episode to start in the background. */
     var advancing by remember { mutableStateOf(false) }
+    /** The seek bar's dot is being dragged on a phone, or is selected on a TV. */
+    var scrubbing by remember { mutableStateOf(false) }
 
     var pickedAudio by remember { mutableStateOf(state.pickedAudio(r.key, r.metaId)) }
     /** The video whose audio has been set, so that it is only done once. */
@@ -225,7 +234,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
         engine.seekTo(t)
         position = t
         delay(900)
-        target = null
+        if (isTv || !scrubbing) target = null
     }
     LaunchedEffect(Unit) { next = findNext(r) }
     LaunchedEffect(engine.ended, next, advancing) { if (engine.ended && !advancing && !dismissed && state.autoplayNext) playNext() }
@@ -264,8 +273,8 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
     LaunchedEffect(engine.error, engine.silent) {
         if ((engine.error != null || engine.silent) && !switched) { switched = true; use(kind.other) }
     }
-    LaunchedEffect(touched, visible, engine.playing, menu) {
-        if (visible && engine.playing && menu == null) { delay(5000); visible = false }
+    LaunchedEffect(touched, visible, engine.playing, menu, scrubbing) {
+        if (visible && engine.playing && menu == null && (isTv || !scrubbing)) { delay(5000); visible = false }
     }
 
     val left = if (duration > 0) duration - (target ?: position) else Long.MAX_VALUE
@@ -273,7 +282,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
     var reason by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(engine.error) { if (kind == EngineKind.EXO) engine.error?.let { reason = it } }
     val error = engine.error?.takeIf { switched }?.let { reason ?: it }
-    val offer = next?.takeIf { !bare && !dismissed && error == null && (engine.ended || left <= UP_NEXT_MS) }
+    val offer = next?.takeIf { !bare && !dismissed && !scrubbing && error == null && (engine.ended || left <= UP_NEXT_MS) }
     val controls = !bare && visible && error == null && !(isTv && offer != null)
 
     // Read when a key arrives, so it always sees the current state.
@@ -355,7 +364,16 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))).safeDrawingPadding().padding(24.dp, 28.dp, 24.dp, 16.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
-                SeekRow(target ?: position, duration, isTv) { target = it; skipped++; touched++ }
+                if (isTv) TvSeekBar(target ?: position, duration, { scrubbing = it }) { by ->
+                    if (duration > 0) target = ((target ?: position) + by).coerceIn(0, duration)
+                    skipped++
+                    touched++
+                } else TouchSeekBar(
+                    target ?: position, duration,
+                    onDrag = { scrubbing = true; target = it },
+                    // Moves the video once, where the finger lets go.
+                    onDone = { scrubbing = false; skipped++; touched++ },
+                )
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     RoundButton(Icons.Filled.Replay10, "Back 10 seconds") { skip(-10_000); touched++ }
                     RoundButton(if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (engine.playing) "Pause" else "Play", first = true) { toggle(); touched++ }
@@ -370,7 +388,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
             }
         } else if (!bare && target != null && error == null) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))).padding(40.dp, 24.dp),
-        ) { SeekRow(target ?: position, duration, true) {} }
+        ) { SeekRow(target ?: position, duration) }
 
         tapped?.let { (side, total, _) ->
             Text(
@@ -444,18 +462,75 @@ private fun RoundButton(icon: ImageVector, label: String, first: Boolean = false
     ) { Icon(icon, label, Modifier.size(28.dp), if (focused) Ink else Color.White) }
 }
 
+/** The time so far, the bar and the length. [bar] makes the bar answer to a finger or a remote. */
 @Composable
-private fun SeekRow(position: Long, duration: Long, isTv: Boolean, onSeek: (Long) -> Unit) =
+private fun SeekRow(position: Long, duration: Long, bar: Modifier = Modifier, dot: Dp = 0.dp, dotColor: Color = OnDemand) =
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Text(clock(position), color = Color.White)
-        val fraction = if (duration > 0) position.toFloat() / duration else 0f
-        if (isTv) Bar(fraction, OnDemand, Modifier.weight(1f))
-        else Slider(
-            fraction.coerceIn(0f, 1f), { if (duration > 0) onSeek((it * duration).toLong()) }, Modifier.weight(1f),
-            colors = SliderDefaults.colors(thumbColor = OnDemand, activeTrackColor = OnDemand, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
-        )
+        val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        BoxWithConstraints(Modifier.weight(1f).then(bar).height(if (dot > 0.dp) 32.dp else 4.dp), Alignment.CenterStart) {
+            Bar(fraction, OnDemand, Modifier.fillMaxWidth())
+            if (dot > 0.dp) Box(Modifier.offset(x = (maxWidth - dot) * fraction).size(dot).background(dotColor, CircleShape))
+        }
         Text(clock(duration), color = Muted)
     }
+
+/** A phone's seek bar: hold the dot, or anywhere on the bar, and slide. */
+@Composable
+private fun TouchSeekBar(position: Long, duration: Long, onDrag: (Long) -> Unit, onDone: () -> Unit) {
+    var held by remember { mutableStateOf(false) }
+    val drag by rememberUpdatedState(onDrag)
+    val done by rememberUpdatedState(onDone)
+    val touch = Modifier.pointerInput(duration) {
+        if (duration <= 0) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            fun to(x: Float) = drag(((x / size.width).coerceIn(0f, 1f) * duration).toLong())
+            down.consume()
+            held = true
+            try {
+                to(down.position.x)
+                drag(down.id) {
+                    to(it.position.x)
+                    it.consume()
+                }
+            } finally {
+                held = false
+                done()
+            }
+        }
+    }
+    SeekRow(position, duration, touch, if (held) 22.dp else 16.dp)
+}
+
+/**
+ * A TV's seek bar, reached with Up from the buttons. Left or right moves 15 seconds, and holding one moves
+ * on in steps that grow to 30.
+ */
+@Composable
+private fun TvSeekBar(position: Long, duration: Long, onSelected: (Boolean) -> Unit, onMove: (Long) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    var ticks by remember { mutableIntStateOf(0) }
+    var last by remember { mutableLongStateOf(0L) }
+    val selected by rememberUpdatedState(onSelected)
+    DisposableEffect(Unit) { onDispose { selected(false) } }
+    val keys = Modifier
+        .onFocusChanged { focused = it.isFocused; selected(it.isFocused) }
+        .onKeyEvent { e ->
+            val key = e.nativeKeyEvent
+            val way = when (key.keyCode) { KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> return@onKeyEvent false }
+            if (key.action != KeyEvent.ACTION_DOWN) return@onKeyEvent true
+            if (key.repeatCount == 0) ticks = 0
+            // A held key repeats far faster than the dot can be followed.
+            else if (key.eventTime - last < 150) return@onKeyEvent true
+            else ticks++
+            last = key.eventTime
+            onMove(way * minOf(30, 15 + 3 * ticks) * 1000L)
+            true
+        }
+        .focusable()
+    SeekRow(position, duration, keys, if (focused) 22.dp else 12.dp, if (focused) Color.White else OnDemand)
+}
 
 @Composable
 private fun TrackMenu(title: String, tracks: List<Track>, onClose: () -> Unit, onPick: (String?) -> Unit) = AppDialog(

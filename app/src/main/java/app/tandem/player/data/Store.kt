@@ -46,6 +46,11 @@ data class IptvConfig(
 @Serializable
 enum class GroupSort(val label: String) { SERVICE("Per the service"), NAME("A to Z"), MANUAL("Manual") }
 
+// Live TV's own groups. Not text a service could use as a group's name.
+const val ALL_GROUP = "\u0000all"
+const val FAVOURITES_GROUP = "\u0000favourites"
+const val YOUTUBE_GROUP = "\u0000youtube"
+
 /** One IPTV service, and how the person wants its groups shown. */
 @Serializable
 data class IptvPlaylist(
@@ -65,7 +70,29 @@ data class IptvPlaylist(
     val vod: Boolean = true,
     val hiddenMovieGroups: Set<String> = emptySet(),
     val hiddenShowGroups: Set<String> = emptySet(),
+    /** Whether Live TV lists Favourites and All channels above this service's groups. */
+    val showFavourites: Boolean = true,
+    val showAll: Boolean = true,
+    /** Where the YouTube group goes in that list, counted from the top. Null puts it above the service's groups. */
+    val youtubeAt: Int? = null,
 ) {
+    /** What Live TV lists for this service, given its groups that have something to show. */
+    fun groupList(service: List<String>, youtube: Boolean): List<String> {
+        val own = listOfNotNull(FAVOURITES_GROUP.takeIf { showFavourites }, ALL_GROUP.takeIf { showAll })
+        val list = own + service
+        if (!youtube) return list
+        val at = (youtubeAt ?: own.size).coerceIn(0, list.size)
+        return list.take(at) + YOUTUBE_GROUP + list.drop(at)
+    }
+
+    /** The same service with the YouTube group moved a place up ([by] -1) or down (1) in that list. */
+    fun moveYouTube(service: List<String>, by: Int): IptvPlaylist {
+        val list = groupList(service, true)
+        val to = (list.indexOf(YOUTUBE_GROUP) + by).coerceIn(0, list.lastIndex)
+        // At the bottom it stays at the bottom, however many groups the service adds.
+        return copy(youtubeAt = if (to == list.lastIndex) Int.MAX_VALUE else to)
+    }
+
     fun groupName(group: String): String = groupNames[group] ?: group
 
     /** Every group in the chosen order, given the order the service uses. */

@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +60,10 @@ private fun Devices(onClose: () -> Unit) {
         confirmButton = { TextButton(onClose) { Text("Cancel") } },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    "Casting works with IPTV live TV, movies and shows. Add-on streams usually won't play on the TV.",
+                    Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall,
+                )
                 if (Cast.devices.isEmpty()) Text("Looking for TVs on your Wi-Fi…")
                 Cast.devices.forEach { tv ->
                     Text(tv.name, Modifier.fillMaxWidth().clickable { Cast.connect(context, tv.id); onClose() }.padding(vertical = 14.dp))

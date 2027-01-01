@@ -1,5 +1,8 @@
 package app.tandem.player.ui
 
+import app.tandem.player.data.YOUTUBE_GROUP
+import app.tandem.player.data.FAVOURITES_GROUP
+import app.tandem.player.data.ALL_GROUP
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.focusGroup
@@ -68,12 +71,7 @@ import coil.compose.AsyncImage
 import java.util.Date
 import kotlinx.coroutines.delay
 
-// Not text a service could use as a group's name.
-private const val ALL = "\u0000all"
-private const val FAVOURITES = "\u0000favourites"
-private const val YOUTUBE_GROUP = "\u0000youtube"
-
-private fun groupLabel(g: String, p: IptvPlaylist) = when (g) { ALL -> "All channels"; FAVOURITES -> "Favourites"; YOUTUBE_GROUP -> "YouTube"; else -> p.groupName(g) }
+internal fun groupLabel(g: String, p: IptvPlaylist) = when (g) { ALL_GROUP -> "All channels"; FAVOURITES_GROUP -> "Favourites"; YOUTUBE_GROUP -> "YouTube"; else -> p.groupName(g) }
 
 @Composable
 fun LiveScreen(nav: Nav) {
@@ -118,7 +116,7 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val store by graph.store.state.collectAsState()
     val lives by graph.iptv.state.collectAsState()
     val wide = LocalUiMode.current.wide
-    var picked by rememberSaveable { mutableStateOf(if (store.channels.any { it in live.byId }) FAVOURITES else ALL) }
+    var picked by rememberSaveable { mutableStateOf(if (playlist.showFavourites && store.channels.any { it in live.byId }) FAVOURITES_GROUP else ALL_GROUP) }
     val youtube = (lives[YOUTUBE] as? LiveState.Ready)?.channels.orEmpty()
     val own = remember(live, playlist.hidden, playlist.hiddenChannels) {
         live.channels.filter { it.group !in playlist.hidden && it.id !in playlist.hiddenChannels }
@@ -128,14 +126,14 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     // A group whose channels are all hidden goes too.
     val groups = remember(own, youtube.isEmpty(), playlist) {
         val used = own.mapTo(HashSet()) { it.group }
-        listOfNotNull(FAVOURITES, ALL, YOUTUBE_GROUP.takeIf { youtube.isNotEmpty() }) + playlist.visible(live.groups).filter { it in used }
+        playlist.groupList(playlist.visible(live.groups).filter { it in used }, youtube.isNotEmpty())
     }
-    val group = picked.takeIf { it in groups } ?: ALL
+    val group = picked.takeIf { it in groups } ?: ALL_GROUP.takeIf { it in groups } ?: groups.firstOrNull() ?: ALL_GROUP
     // Favourites are read when the list opens, so un-starring one doesn't make it vanish mid-browse.
     val channels = remember(all, group) {
         when {
-            group == ALL -> all
-            group == FAVOURITES -> graph.store.state.value.channels.mapNotNull(lives::channel)
+            group == ALL_GROUP -> all
+            group == FAVOURITES_GROUP -> graph.store.state.value.channels.mapNotNull(lives::channel)
             group == YOUTUBE_GROUP -> youtube
             else -> own.filter { it.group == group }
         }
@@ -166,15 +164,15 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(modifier, listState, contentPadding = PaddingValues(12.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (group == FAVOURITES && channels.size > 1) item { Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) } }
+            if (group == FAVOURITES_GROUP && channels.size > 1) item { Row { ActionButton("Reorder", { nav.open(Screen.ChannelOrder) }, icon = Icons.Filled.SwapVert) } }
             if (channels.isEmpty()) item {
                 Notice(
-                    if (group == FAVOURITES) "No favourites yet" else "Nothing to show",
-                    if (group == FAVOURITES) "Use the star beside a channel to keep it here." else "Choose Edit groups to show some channels again.",
+                    if (group == FAVOURITES_GROUP) "No favourites yet" else "Nothing to show",
+                    if (group == FAVOURITES_GROUP) "Use the star beside a channel to keep it here." else "Choose Edit groups to show some channels again.",
                 )
             }
             itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
-                val from = if (group == FAVOURITES && store.playlists.size > 1) store.playlists.firstOrNull { it.id == c.playlist }?.name else null
+                val from = if (group == FAVOURITES_GROUP && store.playlists.size > 1) store.playlists.firstOrNull { it.id == c.playlist }?.name else null
                 ChannelRow(c, c.id in store.channels, i == 0, { focused = c }, from, if (i == 0) Modifier.focusRequester(firstChannel) else Modifier) { nav.open(Screen.LivePlayer(channels, i)) }
             }
         }

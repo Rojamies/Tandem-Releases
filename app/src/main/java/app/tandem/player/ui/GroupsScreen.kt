@@ -1,5 +1,6 @@
 package app.tandem.player.ui
 
+import app.tandem.player.data.YOUTUBE_GROUP
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -63,6 +64,22 @@ fun GroupsScreen(nav: Nav, playlistId: String) {
                     GroupSort.entries.forEach { s ->
                         // Manual starts from the order on screen, so there's something sensible to adjust.
                         Chip(s.label, p.sort == s, Live) { if (p.sort != s) change { it.copy(sort = s, manual = if (s == GroupSort.MANUAL && it.manual.isEmpty()) groups else it.manual) } }
+                    }
+                }
+                // The groups that Live TV adds to the service's own.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Favourites: " + if (p.showFavourites) "shown" else "hidden", p.showFavourites, Live) { change { it.copy(showFavourites = !it.showFavourites) } }
+                    Chip("All channels: " + if (p.showAll) "shown" else "hidden", p.showAll, Live) { change { it.copy(showAll = !it.showAll) } }
+                }
+                if (state.youtube.isNotEmpty() || state.youtubeChannels.isNotEmpty()) {
+                    val service = p.visible(live.groups)
+                    val list = p.groupList(service, true)
+                    val at = list.indexOf(YOUTUBE_GROUP)
+                    Text("YouTube group: " + if (at == 0) "first in the list" else "below ${groupLabel(list[at - 1], p)}", style = MaterialTheme.typography.bodyMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton("Move up", { change { it.moveYouTube(service, -1) } })
+                        ActionButton("Move down", { change { it.moveYouTube(service, 1) } })
+                        ActionButton("To bottom", { change { it.copy(youtubeAt = Int.MAX_VALUE) } })
                     }
                 }
                 if (p.sort == GroupSort.MANUAL) MoveHint()
