@@ -1,5 +1,9 @@
 package app.tandem.player.ui
 
+import app.tandem.player.data.StartLive
+import app.tandem.player.data.GuideStart
+import app.tandem.player.data.BufferSize
+import app.tandem.player.iptv.NameTrims
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -96,7 +100,7 @@ fun SettingsScreen(nav: Nav) = SettingsColumn {
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(4.dp)) {
                 Text(g.label, color = g.accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                 // Most of how things look can only be changed on a TV.
-                val summary = if (g == SettingsGroup.APPEARANCE && LocalUiMode.current.isTv) "Clock, posters, voice search and version number" else g.summary
+                val summary = if (g == SettingsGroup.APPEARANCE && LocalUiMode.current.isTv) "Clock, TV guide, posters, voice search and version number" else g.summary
                 Text(summary, color = Muted)
             }
         }
@@ -249,6 +253,29 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                         Chip("Wait until I leave", state.holdRefresh, Live) { graph.store.update { it.copy(holdRefresh = true) } }
                         Chip("Refresh anyway", !state.holdRefresh, Live) { graph.store.update { it.copy(holdRefresh = false) } }
                     }
+                }
+                Section("Start on the last channel", Live) {
+                    Hint(if (LocalUiMode.current.isTv) "Opening the app goes to full screen. Opening Live TV with nothing playing starts it in the guide's preview." else "Goes straight to the channel you watched last.")
+                    Choices("startlive", if (LocalUiMode.current.isTv) StartLive.entries else listOf(StartLive.OFF, StartLive.APP), state.startLive, { it.label }, Live) { v ->
+                        graph.store.update { it.copy(startLive = v) }
+                    }
+                }
+                Section("Info card", Live) {
+                    Hint("How long it stays up over a live channel.")
+                    Choices("info", listOf(3, 5, 10, 15), state.infoSeconds, { "$it seconds" }, Live) { v -> graph.store.update { it.copy(infoSeconds = v) } }
+                }
+                Section("Buffer size", Live) {
+                    Hint("High helps a channel that stutters, but takes longer to start. Low starts sooner.")
+                    Choices("buffer", BufferSize.entries, state.liveBuffer, { it.label }, Live) { v -> graph.store.update { it.copy(liveBuffer = v) } }
+                }
+                Section("Channel names", Live) {
+                    Hint("Text to leave off the start or end of channel names, such as US: or FHD. Put commas between several. Names you've typed yourself stay as they are.")
+                    var front by remember(state.nameTrims) { mutableStateOf(state.nameTrims.prefixes) }
+                    var back by remember(state.nameTrims) { mutableStateOf(state.nameTrims.suffixes) }
+                    fun save() = graph.store.update { it.copy(nameTrims = NameTrims(front.trim(), back.trim())) }
+                    Field(front, { front = it }, "Remove from the start", onDone = {})
+                    Field(back, { back = it }, "Remove from the end", onDone = {})
+                    ActionButton("Save", { save() })
                 }
                 Section("Stuck channels", Live) {
                     Hint("Loads a live channel again when it has stood still this long.")
@@ -431,6 +458,18 @@ private fun AppearanceSettings(state: AppState) {
         Choices("time", TimeStyle.entries, state.timeStyle, { it.label }, OnDemand) { v -> set { it.copy(timeStyle = v) } }
     }
     if (tv) {
+        Section("TV guide", Color.White) {
+            Hint("What OK does on a channel in the guide. With preview first, press OK again for full screen. Hold OK on a channel or a group for more choices.")
+            Choices("guideok", listOf(false, true), state.guidePreviewFirst, { if (it) "Preview first" else "Full screen" }, OnDemand) { v -> set { it.copy(guidePreviewFirst = v) } }
+            Text("Group shown first")
+            Choices("guidestart", GuideStart.entries, state.guideStart, { it.label }, OnDemand) { v -> set { it.copy(guideStart = v) } }
+            Text("Channels on screen")
+            Choices("guiderows", listOf(5, 6, 7, 8, 9), state.guideRows, { "$it" }, OnDemand) { v -> set { it.copy(guideRows = v) } }
+            Text("Time shown across")
+            Choices("guidehours", listOf(3, 4, 5, 6), state.guideSlots, { mapOf(3 to "1½ hours", 4 to "2 hours", 5 to "2½ hours", 6 to "3 hours").getValue(it) }, OnDemand) { v -> set { it.copy(guideSlots = v) } }
+            Text("Update listings every")
+            Choices("guiderefresh", listOf(1, 3, 6, 12), state.guideRefreshHours, { if (it == 1) "1 hour" else "$it hours" }, OnDemand) { v -> set { it.copy(guideRefreshHours = v) } }
+        }
         Section("Poster size", Color.White) {
             Hint("Movies and shows on Home, in Search and in Library.")
             Choices("posters", PosterSize.entries, state.posterSize, { it.label }, OnDemand) { v -> set { it.copy(posterSize = v) } }

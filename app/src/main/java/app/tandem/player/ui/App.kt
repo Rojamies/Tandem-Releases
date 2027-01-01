@@ -1,5 +1,11 @@
 package app.tandem.player.ui
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.first
+import app.tandem.player.data.StartLive
+import app.tandem.player.playback.NowPlaying
+import android.os.SystemClock
 import app.tandem.player.playback.YouTubeEngine
 import app.tandem.player.graph
 import kotlinx.coroutines.delay
@@ -7,6 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +71,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -146,6 +155,32 @@ class Nav {
     var mini by mutableStateOf<Screen?>(null)
     /** How far it has been dragged from its corner, in pixels. */
     var miniOffset by mutableStateOf(Offset.Zero)
+    /** When the sleep timer stops playback, counting time asleep. Null is off. */
+    var sleepAt by mutableStateOf<Long?>(null)
+        private set
+
+    fun sleep(minutes: Int) {
+        sleepAt = if (minutes == 0) null else SystemClock.elapsedRealtime() + minutes * 60_000L
+    }
+
+    /** Whether the app has only just been opened, so the last channel may start by itself. */
+    var justOpened = false
+
+    /** Ends whatever is playing, as the sleep timer does. */
+    fun stopPlayback() {
+        sleepAt = null
+        // A phone playing in the background redraws nothing, so its player is also told directly.
+        if (NowPlaying.info.value?.playing == true) NowPlaying.toggle()
+        mini = null
+        when (stack.lastOrNull()) {
+            is Screen.Vod -> leavePlayer()
+            is Screen.LivePlayer -> back()
+            else -> Unit
+        }
+    }
+
+    /** TV: where the guide has made room for the playing channel, while the guide is on screen. */
+    var previewSlot by mutableStateOf<Rect?>(null)
     /** Whether the app is in its picture-in-picture window. */
     var inPip by mutableStateOf(false)
 
@@ -158,7 +193,7 @@ class Nav {
     /** Leaves a player with Back, shrinking it to the corner if [dock]. */
     fun exitPlayer(dock: Boolean) {
         val s = stack.lastOrNull()
-        // On a TV, a live channel carries on unheard from view while the guide is browsed.
+        // On a TV, a live channel carries on in a small preview while the guide is browsed.
         val listen = isTv && s is Screen.LivePlayer && tab == Tab.LIVE
         val youtube = s is Screen.LivePlayer && s.youtube
         if (!youtube && (listen || dock && (s is Screen.Vod || s is Screen.LivePlayer))) mini = s
@@ -185,6 +220,15 @@ class Nav {
         if (s is Screen.Vod || s is Screen.LivePlayer) mini = null
         focus.remove(s.key)
         stack += s
+    }
+
+    /** TV: plays a channel in the guide's preview without leaving the guide. */
+    fun preview(s: Screen.LivePlayer) {
+        val playing = mini
+        if (playing is Screen.LivePlayer) {
+            playing.channels = s.channels
+            playing.index = s.index
+        } else mini = s
     }
 
     /** Swaps the current screen, so going back skips it. */
@@ -245,7 +289,6 @@ class Nav {
     fun select(t: Tab) {
         returning = false
         tab = t
-        if (isTv && t != Tab.LIVE) mini = null
     }
 }
 
@@ -261,6 +304,22 @@ fun TandemUi(nav: Nav, isTv: Boolean) = MaterialTheme(TandemColors) {
     nav.dropped.clear()
     val focus = remember(key) { ScreenFocus(nav.focus, key, pending = top != null || nav.returning).also { nav.screenFocus = it } }
 
+    LaunchedEffect(nav.sleepAt) {
+        val at = nav.sleepAt ?: return@LaunchedEffect
+        delay((at - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        nav.stopPlayback()
+    }
+    LaunchedEffect(Unit) {
+        if (!nav.justOpened) return@LaunchedEffect
+        nav.justOpened = false
+        if (graph.store.state.value.startLive != StartLive.APP) return@LaunchedEffect
+        // Waits for the channels, but not so long that it interrupts someone who has moved on.
+        val player = withTimeoutOrNull(20_000) { graph.iptv.state.mapNotNull { lastPlayer(graph.store.state.value, it) }.first() }
+        if (player != null && nav.stack.isEmpty() && nav.mini == null && nav.tab == Tab.HOME) {
+            nav.select(Tab.LIVE)
+            nav.open(player)
+        }
+    }
     BackHandler(top != null) { nav.back() }
     BackHandler(top == null && nav.tab != Tab.HOME) { nav.select(Tab.HOME) }
 
@@ -364,7 +423,8 @@ private fun Rail(nav: Nav, requesters: Map<Tab, FocusRequester> = emptyMap()) =
 private fun TvTabs(nav: Nav, content: @Composable () -> Unit) {
     val inside = remember { FocusRequester() }
     val tabs = remember { Tab.entries.associateWith { FocusRequester() } }
-    val out by animateFloatAsState(if (nav.railOpen) 1f else 0f, label = "rail")
+    // The guide's preview can't keep pace with a slide, so with it on screen the tabs appear at once.
+    val out by animateFloatAsState(if (nav.railOpen) 1f else 0f, if (nav.previewSlot != null) snap() else spring(), label = "rail")
     var seen by remember { mutableIntStateOf(nav.picked) }
     LaunchedEffect(nav.picked) {
         if (nav.picked == seen) return@LaunchedEffect

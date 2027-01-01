@@ -1,5 +1,6 @@
 package app.tandem.player
 
+import java.io.File
 import android.app.Application
 import app.tandem.player.addons.AddonRepository
 import app.tandem.player.data.Store
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 
 class Graph(app: Application) {
     val store = Store(app)
-    val iptv = IptvRepository()
+    val iptv = IptvRepository(File(app.cacheDir, "guide.json"))
     val vod = VodRepository(app.cacheDir, iptv)
     val youtube = YouTubeLive()
     val addons = AddonRepository()
@@ -33,6 +34,8 @@ class Graph(app: Application) {
     init {
         scope.launch { store.state.map { s -> s.playlists.map { it.id to it.config } }.distinctUntilChanged().collect { iptv.load(it) } }
         scope.launch { store.state.map { s -> buildMap { s.playlists.forEach { putAll(it.channelNames) } } }.distinctUntilChanged().collect { iptv.rename(it) } }
+        scope.launch { store.state.map { it.nameTrims }.distinctUntilChanged().collect { iptv.trim(it) } }
+        scope.launch { store.state.map { it.guideRefreshHours }.distinctUntilChanged().collect { iptv.guideMaxAge = it * 3_600_000L } }
         scope.launch { store.state.map { it.youtubeKey to it.youtubeChannels }.distinctUntilChanged().collect { (key, list) -> youtube.watch(key, list) } }
         // Live channels first, then the streams added by link.
         scope.launch {

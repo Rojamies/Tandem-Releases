@@ -1,5 +1,6 @@
 package app.tandem.player.ui
 
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.foundation.layout.offset
@@ -383,6 +384,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
                     if (engine.audio.size > 1) RoundButton(Icons.Filled.Audiotrack, "Audio") { menu = "audio" }
                     if (engine.subtitles.isNotEmpty()) RoundButton(Icons.Filled.Subtitles, "Subtitles") { menu = "subtitles" }
                     RoundButton(Icons.Filled.AspectRatio, "Picture shape") { menu = "shape" }
+                    RoundButton(Icons.Filled.Bedtime, "Sleep timer") { menu = "sleep" }
                     RoundButton(Icons.Filled.Tune, "Video player") { menu = "player" }
                 }
             }
@@ -426,6 +428,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
             save()
         }
         "subtitles" -> TrackMenu("Subtitles", listOf(Track("off", "Off", engine.subtitles.none { it.selected })) + engine.subtitles, { menu = null }) { engine.selectSubtitle(it.takeIf { id -> id != "off" }) }
+        "sleep" -> TrackMenu("Sleep timer", SLEEP_MINUTES.map { Track("$it", sleepLabel(it), it == 0 && nav.sleepAt == null) }, { menu = null }) { nav.sleep(it!!.toInt()) }
         "shape" -> TrackMenu("Picture shape", listOf(Track("fit", "Video's own shape", !state.stretch), Track("stretch", "Stretch to fill the screen", state.stretch)), { menu = null }) { id ->
             graph.store.update { it.copy(stretch = id == "stretch") }
         }

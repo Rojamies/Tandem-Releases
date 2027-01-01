@@ -2,6 +2,8 @@
 
 package app.tandem.player.playback
 
+import androidx.media3.exoplayer.DefaultLoadControl
+import app.tandem.player.data.BufferSize
 import android.content.Context
 import android.net.Uri
 import android.view.ViewGroup
@@ -31,7 +33,7 @@ import app.tandem.player.addons.Subtitle
 import app.tandem.player.data.http
 import app.tandem.player.graph
 
-class Playback(context: Context, live: Boolean) {
+class Playback(context: Context, live: Boolean, buffer: BufferSize = BufferSize.NORMAL) {
     val source = OkHttpDataSource.Factory(http).setUserAgent("Tandem")
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setMediaSourceFactory(
@@ -49,6 +51,11 @@ class Playback(context: Context, live: Boolean) {
         )
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
+        .apply {
+            // How much to hold: at least, at most, before starting and before carrying on after running dry.
+            if (buffer == BufferSize.LOW) setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5_000, 20_000, 1_000, 2_000).build())
+            if (buffer == BufferSize.HIGH) setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 60_000, 6_000, 10_000).build())
+        }
         .build()
 
     init {
@@ -67,8 +74,8 @@ fun explain(e: PlaybackException) = when (e.errorCode) {
     else -> "This stream won't play."
 }
 
-class ExoEngine(context: Context, private val live: Boolean = false) : Engine() {
-    private val playback = Playback(context, live)
+class ExoEngine(context: Context, private val live: Boolean = false, buffer: BufferSize = BufferSize.NORMAL) : Engine() {
+    private val playback = Playback(context, live, buffer)
     private val player = playback.player
     private var held = false
 

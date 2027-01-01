@@ -1,5 +1,6 @@
 package app.tandem.player.data
 
+import app.tandem.player.iptv.NameTrims
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -50,6 +51,12 @@ enum class GroupSort(val label: String) { SERVICE("Per the service"), NAME("A to
 const val ALL_GROUP = "\u0000all"
 const val FAVOURITES_GROUP = "\u0000favourites"
 const val YOUTUBE_GROUP = "\u0000youtube"
+
+enum class StartLive(val label: String) { OFF("Off"), APP("When the app opens"), LIVE_TAB("When I open Live TV") }
+
+enum class GuideStart(val label: String) { FAVOURITES("Favourites"), ALL("All channels"), LAST("Last used") }
+
+enum class BufferSize(val label: String) { LOW("Low"), NORMAL("Normal"), HIGH("High") }
 
 /** One IPTV service, and how the person wants its groups shown. */
 @Serializable
@@ -249,6 +256,25 @@ data class AppState(
     // The rest belongs to this device and is never sent.
     /** TVs: the quality asked of YouTube's player. */
     val youtubeQuality: YouTubeQuality = YouTubeQuality.AUTO,
+    /** TVs: OK on a channel in the guide plays it in the preview first, and again for full screen. */
+    val guidePreviewFirst: Boolean = false,
+    /** TVs: how many half hours the guide shows across. */
+    val guideSlots: Int = 4,
+    /** TVs: how many hours the guide's listings are kept before being fetched again. */
+    val guideRefreshHours: Int = 3,
+    /** TVs: how many channels the guide fits on screen. */
+    val guideRows: Int = 6,
+    /** Whether the channel watched last starts by itself. */
+    val startLive: StartLive = StartLive.OFF,
+    /** TVs: the group the guide opens on, and the one last chosen there. */
+    val guideStart: GuideStart = GuideStart.FAVOURITES,
+    val lastGroup: String = "",
+    /** How much of a live channel is held ready. More rides out a weak connection, and starts slower. */
+    val liveBuffer: BufferSize = BufferSize.NORMAL,
+    /** Seconds the info card stays up over a live channel. */
+    val infoSeconds: Int = 5,
+    /** Synced. Text left off channel names. */
+    val nameTrims: NameTrims = NameTrims(),
     /** The player for movies and shows. */
     val engine: EngineKind = EngineKind.VLC,
     /** The player for live TV. */
@@ -327,6 +353,7 @@ enum class Section(val read: (AppState) -> Any?, val copy: (from: AppState, to: 
     ADDONS({ it.addons to it.offHome }, { f, t -> t.copy(addons = f.addons, offHome = f.offHome) }),
     PREFERENCES({ it.autoplayNext }, { f, t -> t.copy(autoplayNext = f.autoplayNext) }),
     UPDATES({ it.githubToken }, { f, t -> t.copy(githubToken = f.githubToken) }),
+    NAME_TRIMS({ it.nameTrims }, { f, t -> t.copy(nameTrims = f.nameTrims) }),
     VOD_FILTER({ it.vodFilter }, { f, t -> t.copy(vodFilter = f.vodFilter) }),
     YOUTUBE(
         { Triple(it.youtube, it.youtubeChannels, it.youtubeKey) },
@@ -390,7 +417,8 @@ fun List<String>.noting(text: String): List<String> {
 fun AppState.shared() = copy(sync = SyncState(), engine = EngineKind.VLC, liveEngine = EngineKind.EXO, miniPlayer = true, backgroundPlay = false, stretch = false, refreshMinutes = 30, refreshOnOpen = true, holdRefresh = true, titleSort = TitleSort.ADDED, audioLanguage = AudioLanguage.ENGLISH,
     showVersion = true, showClock = false, clockSize = ClockSize.MEDIUM, clockPlace = ClockPlace.TOP_RIGHT, clockFade = ClockFade.NONE,
     timeStyle = TimeStyle.DEVICE, posterSize = PosterSize.MEDIUM, lastChannelButton = RemoteButton.RIGHT, recentButton = RemoteButton.LEFT,
-    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true, iptvFirst = false, tapSeekSeconds = 10, youtubeQuality = YouTubeQuality.AUTO)
+    reloadSeconds = 5, specs = emptyMap(), searches = emptyList(), voiceSearch = true, iptvFirst = false, tapSeekSeconds = 10, youtubeQuality = YouTubeQuality.AUTO, guidePreviewFirst = false, guideSlots = 4, guideRefreshHours = 3, guideRows = 6,
+    startLive = StartLive.OFF, guideStart = GuideStart.FAVOURITES, lastGroup = "", liveBuffer = BufferSize.NORMAL, infoSeconds = 5)
 
 /**
  * All settings, sign-ins and watch history, kept in one file that is encrypted with a key held in

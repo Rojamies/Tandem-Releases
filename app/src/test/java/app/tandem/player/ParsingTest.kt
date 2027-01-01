@@ -216,3 +216,21 @@ class DismissTest {
         assertEquals(emptyList<String>(), keys(app.tandem.player.data.merge(watching, removed, false)))
     }
 }
+
+class GroupListTest {
+    private val service = listOf("News", "Sports")
+    private val playlist = IptvPlaylist("p", "P", IptvConfig(IptvType.M3U, playlistUrl = "http://a.example/list.m3u"))
+
+    @Test
+    fun youtubeStartsAboveTheServiceGroupsAndMoves() {
+        assertEquals(listOf(FAVOURITES_GROUP, ALL_GROUP, YOUTUBE_GROUP, "News", "Sports"), playlist.groupList(service, true))
+        assertEquals(listOf(FAVOURITES_GROUP, YOUTUBE_GROUP, ALL_GROUP, "News", "Sports"), playlist.moveYouTube(service, -1).groupList(service, true))
+        val bottom = playlist.moveYouTube(service, 1).moveYouTube(service, 1)
+        assertEquals(listOf(FAVOURITES_GROUP, ALL_GROUP, "News", "Sports", "Kids", YOUTUBE_GROUP), bottom.groupList(service + "Kids", true))
+    }
+
+    @Test
+    fun favouritesAndAllCanBeHidden() {
+        assertEquals(service, playlist.copy(showFavourites = false, showAll = false).groupList(service, false))
+    }
+}

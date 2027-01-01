@@ -1,5 +1,14 @@
 package app.tandem.player.iptv
 
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.Serializable
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.io.File
 import android.os.SystemClock
 import android.util.JsonReader
 import android.util.JsonToken
@@ -138,7 +147,7 @@ class XtreamSource(private val c: IptvConfig) : IptvSource {
 
     override suspend fun guide(channel: Channel): List<Program> {
         val id = channel.id.removePrefix("xc:")
-        return getJson(api("get_short_epg", "stream_id" to id, "limit" to "12"))
+        return getJson(api("get_short_epg", "stream_id" to id, "limit" to "24"))
             .obj?.get("epg_listings").arr.mapNotNull { e ->
                 val o = e.obj ?: return@mapNotNull null
                 Program(
@@ -269,18 +278,27 @@ sealed interface LiveState {
         val groups: List<String> = channels.mapTo(LinkedHashSet()) { it.group }.let { used -> (serviceOrder.filter { it in used } + used).distinct() }
         val byId: Map<String, Channel> = channels.associateBy { it.id }
 
-        /** With the person's names in place of the service's. */
-        fun renamed(names: Map<String, String>): Ready =
-            if (names.keys.none { it in byId }) this
-            else Ready(channels.map { c -> names[c.id]?.let { c.copy(name = it) } ?: c }, groups)
+        /** With the person's names in place of the service's, and what they trim left off the rest. */
+        fun renamed(names: Map<String, String>, trims: NameTrims): Ready =
+            if (trims == NameTrims() && names.keys.none { it in byId }) this
+            else Ready(channels.map { c ->
+                val name = names[c.id] ?: trims.clean(c.listed)
+                if (name == c.name) c else c.copy(name = name)
+            }, groups)
     }
 }
 
 /** Finds a channel in whichever playlist it belongs to. */
 fun Map<String, LiveState>.channel(id: String): Channel? = (this[id.substringBefore('/')] as? LiveState.Ready)?.byId?.get(id)
 
+/** A channel's listings as last fetched, and when. */
+@Serializable
+data class Listings(val at: Long, val programs: List<Program>)
+
+private const val MINUTE = 60_000L
+
 /** Loads every playlist, each on its own so that one that's down doesn't affect the others. */
-class IptvRepository {
+class IptvRepository(private val guideFile: File? = null) {
     private class Entry(val config: IptvConfig) {
         var job: Job? = null
         @Volatile var source: IptvSource? = null
@@ -291,10 +309,16 @@ class IptvRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     private val names = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val trims = MutableStateFlow(NameTrims())
     /** By playlist id. */
-    val state: StateFlow<Map<String, LiveState>> = combine(_state, names) { lives, renames ->
-        if (renames.isEmpty()) lives else lives.mapValues { (_, l) -> if (l is LiveState.Ready) l.renamed(renames) else l }
+    val state: StateFlow<Map<String, LiveState>> = combine(_state, names, trims) { lives, renames, cut ->
+        lives.mapValues { (id, l) -> if (l is LiveState.Ready && id != YOUTUBE) l.renamed(renames, cut) else l }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** Text the person has chosen to leave off channel names. */
+    fun trim(cut: NameTrims) {
+        trims.value = cut
+    }
 
     /** The person's own channel names, by channel id. */
     fun rename(channels: Map<String, String>) {
@@ -307,8 +331,42 @@ class IptvRepository {
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
-    private val guideCache = ConcurrentHashMap<String, Pair<Long, List<Program>>>()
+    private val guideCache = ConcurrentHashMap<String, Listings>()
     private val guideSlots = Semaphore(3)
+    /** How old listings may get before they are asked for again. */
+    @Volatile var guideMaxAge = 3 * HOUR
+    private val saving = Mutex()
+
+    init {
+        // What was fetched last time shows straight away, and saves asking for it all again.
+        if (guideFile != null) scope.launch {
+            runCatching { Json.decodeFromString<Map<String, Listings>>(guideFile.readText()) }
+                .onSuccess { saved -> saved.forEach { (id, listings) -> guideCache.putIfAbsent(id, listings) } }
+        }
+    }
+
+    private suspend fun saveGuide() {
+        val file = guideFile ?: return
+        saving.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    val keep = guideCache.filterValues { l -> l.programs.any { it.stop > now } }
+                    val temp = File(file.path + ".tmp")
+                    temp.writeText(Json.encodeToString(keep))
+                    temp.renameTo(file)
+                }
+            }
+        }
+    }
+
+    private fun forgetGuide(playlist: String) {
+        guideCache.keys.removeAll { it.startsWith("$playlist/") }
+    }
+
+    /** Whether listings can be used without asking again. Ones that are running out are asked for sooner. */
+    private fun fresh(l: Listings, now: Long): Boolean =
+        now - l.at < 15 * MINUTE || now - l.at < guideMaxAge && l.programs.any { it.start > now + 60 * MINUTE }
 
     private fun create(c: IptvConfig): IptvSource =
         if (c.type == IptvType.XTREAM) XtreamSource(c) else M3uSource(c, scope)
@@ -324,12 +382,20 @@ class IptvRepository {
         val gone = entries.keys - wanted.map { it.first }.toSet()
         gone.forEach { entries.remove(it)?.job?.cancel() }
         _state.update { it - gone }
-        wanted.forEach { (id, config) -> if (entries[id]?.config != config) start(id, config) }
+        wanted.forEach { (id, config) ->
+            val old = entries[id]
+            if (old?.config == config) return@forEach
+            if (old != null) forgetGuide(id)
+            start(id, config)
+        }
     }
 
     @Synchronized
     fun reload(id: String) {
-        entries[id]?.let { start(id, it.config) }
+        entries[id]?.let {
+            forgetGuide(id)
+            start(id, it.config)
+        }
     }
 
     /**
@@ -349,7 +415,6 @@ class IptvRepository {
                     val fresh = fetch(id, source)
                     if (fresh.channels.isEmpty()) return@launch
                     entry.source = source
-                    guideCache.keys.removeAll { it.startsWith("$id/") }
                     _state.update {
                         val old = it[id] as? LiveState.Ready
                         if (entries[id] !== entry || old != null && old.channels == fresh.channels && old.groups == fresh.groups) it
@@ -367,7 +432,6 @@ class IptvRepository {
     private fun start(id: String, config: IptvConfig) {
         val entry = Entry(config)
         entries.put(id, entry)?.job?.cancel()
-        guideCache.keys.removeAll { it.startsWith("$id/") }
         _state.update { it + (id to LiveState.Loading) }
         entry.job = scope.launch {
             val result = try {
@@ -387,7 +451,7 @@ class IptvRepository {
         val source = create(config)
         val ready = fetch(id, source)
         entries.put(id, Entry(config).also { it.source = source })?.job?.cancel()
-        guideCache.keys.removeAll { it.startsWith("$id/") }
+        forgetGuide(id)
         _state.update { it + (id to ready) }
     }
 
@@ -401,23 +465,44 @@ class IptvRepository {
     /** What the guide last said, without waiting. Empty if it hasn't been asked. */
     fun cachedGuide(channel: Channel): List<Program> {
         val now = System.currentTimeMillis()
-        return guideCache[channel.id]?.second.orEmpty().filter { it.stop > now }
+        return guideCache[channel.id]?.programs.orEmpty().filter { it.stop > now }
     }
 
     suspend fun guide(channel: Channel): List<Program> {
         val now = System.currentTimeMillis()
-        guideCache[channel.id]?.let { (at, list) ->
-            if (now - at < 15 * 60_000L) return list.filter { it.stop > now }
-        }
-        val s = entries[channel.playlist]?.source ?: return emptyList()
-        val list = try {
-            guideSlots.withPermit { s.guide(channel.copy(id = channel.id.substringAfter('/'))) }
+        val old = guideCache[channel.id]
+        if (old != null && fresh(old, now)) return old.programs.filter { it.stop > now }
+        val s = entries[channel.playlist]?.source ?: return cachedGuide(channel)
+        val listings = try {
+            Listings(now, guideSlots.withPermit { withContext(Dispatchers.Default) { s.guide(channel.copy(id = channel.id.substringAfter('/'))) } })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emptyList()
+            // Keeps what there was, and asks again in a quarter of an hour.
+            Listings(now, old?.programs.orEmpty())
         }
-        guideCache[channel.id] = now to list
-        return list.filter { it.stop > now }
+        guideCache[channel.id] = listings
+        return listings.programs.filter { it.stop > now }
+    }
+
+    /**
+     * Fetches the listings these channels lack, in the order given and two at a time, so that they are there before
+     * the guide reaches them. [pause] is waited on before each one.
+     */
+    suspend fun prefetch(channels: List<Channel>, pause: suspend () -> Unit) {
+        val now = System.currentTimeMillis()
+        val due = ConcurrentLinkedQueue(channels.filter { c -> entries[c.playlist]?.source != null && guideCache[c.id]?.let { fresh(it, now) } != true })
+        if (due.isEmpty()) return
+        coroutineScope {
+            repeat(2) {
+                launch {
+                    while (true) {
+                        pause()
+                        guide(due.poll() ?: break)
+                    }
+                }
+            }
+        }
+        saveGuide()
     }
 }

@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        nav.justOpened = savedInstanceState == null
         setContent { TandemUi(nav, isTv) }
         if (!isTv && Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) setUpPictureInPicture()
     }
@@ -138,7 +139,7 @@ class MainActivity : ComponentActivity() {
         if (leftPipAt != 0L && SystemClock.elapsedRealtime() - leftPipAt < 1000) windowClosed()
     }
 
-    /** Whether Back is down while a channel is heard from the guide, and whether holding it has done its work. */
+    /** Whether Back is down while a channel plays in the preview, and whether holding it has done its work. */
     private var backDown = false
     private var backHeld = false
 

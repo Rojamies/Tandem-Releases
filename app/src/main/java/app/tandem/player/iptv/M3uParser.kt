@@ -1,6 +1,7 @@
 package app.tandem.player.iptv
 
 import java.io.BufferedReader
+import kotlinx.serialization.Serializable
 
 data class Channel(
     val id: String,
@@ -21,6 +22,7 @@ data class Channel(
     val playlist: String get() = id.substringBefore('/')
 }
 
+@Serializable
 data class Program(val title: String, val description: String, val start: Long, val stop: Long) {
     fun isOn(now: Long) = now in start until stop
 }

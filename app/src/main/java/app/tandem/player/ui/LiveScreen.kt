@@ -1,10 +1,12 @@
 package app.tandem.player.ui
 
+import app.tandem.player.data.StartLive
+import app.tandem.player.data.GuideStart
+import app.tandem.player.data.AppState
 import app.tandem.player.data.YOUTUBE_GROUP
 import app.tandem.player.data.FAVOURITES_GROUP
 import app.tandem.player.data.ALL_GROUP
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +58,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +75,20 @@ import java.util.Date
 import kotlinx.coroutines.delay
 
 internal fun groupLabel(g: String, p: IptvPlaylist) = when (g) { ALL_GROUP -> "All channels"; FAVOURITES_GROUP -> "Favourites"; YOUTUBE_GROUP -> "YouTube"; else -> p.groupName(g) }
+
+/** The channel watched last, with the list it would be found in. Null while that isn't loaded. */
+internal fun lastPlayer(state: AppState, lives: Map<String, LiveState>): Screen.LivePlayer? {
+    val id = state.recent.firstOrNull() ?: return null
+    val channel = lives.channel(id) ?: return null
+    val playlist = state.playlists.firstOrNull { it.id == channel.playlist }
+    val list = when {
+        id in state.channels -> state.channels.mapNotNull(lives::channel)
+        else -> (lives[channel.playlist] as? LiveState.Ready)?.channels.orEmpty()
+            .filter { it.group == channel.group && it.id !in playlist?.hiddenChannels.orEmpty() }
+    }
+    val at = list.indexOfFirst { it.id == id }
+    return if (at < 0) Screen.LivePlayer(listOf(channel), 0) else Screen.LivePlayer(list, at)
+}
 
 @Composable
 fun LiveScreen(nav: Nav) {
@@ -116,7 +133,14 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val store by graph.store.state.collectAsState()
     val lives by graph.iptv.state.collectAsState()
     val wide = LocalUiMode.current.wide
-    var picked by rememberSaveable { mutableStateOf(if (playlist.showFavourites && store.channels.any { it in live.byId }) FAVOURITES_GROUP else ALL_GROUP) }
+    var picked by rememberSaveable {
+        val usual = if (playlist.showFavourites && store.channels.any { it in live.byId }) FAVOURITES_GROUP else ALL_GROUP
+        mutableStateOf(when (store.guideStart) {
+            GuideStart.FAVOURITES -> usual
+            GuideStart.ALL -> ALL_GROUP
+            GuideStart.LAST -> store.lastGroup.ifEmpty { usual }
+        })
+    }
     val youtube = (lives[YOUTUBE] as? LiveState.Ready)?.channels.orEmpty()
     val own = remember(live, playlist.hidden, playlist.hiddenChannels) {
         live.channels.filter { it.group !in playlist.hidden && it.id !in playlist.hiddenChannels }
@@ -150,8 +174,53 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
     val groupColumn = remember { FocusRequester() }
     /** The group last chosen, or the column it's in if it has been scrolled out of sight. */
     fun backToGroups() = if (groupState.layoutInfo.visibleItemsInfo.any { it.index == groups.indexOf(group) + 1 }) currentGroup else groupColumn
+    var inGroups by remember { mutableStateOf(false) }
+    var groupsAsked by remember { mutableStateOf(0) }
+    val focusManager = LocalFocusManager.current
+    /** Opens the groups first and then moves to them, as a column that is still shut may not take the remote. */
+    fun showGroups() {
+        groupsOpen = true
+        groupsAsked++
+    }
+    LaunchedEffect(groupsAsked) {
+        if (groupsAsked == 0) return@LaunchedEffect
+        repeat(20) { frame ->
+            withFrameNanos { }
+            if (inGroups) return@LaunchedEffect
+            runCatching { backToGroups().requestFocus() }
+            // Should neither of those take it, step across to the column as the Left button would.
+            if (!inGroups && frame > 2) focusManager.moveFocus(FocusDirection.Left)
+        }
+    }
+    /** The group whose choices are up, and the one being renamed. */
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    fun change(edit: (IptvPlaylist) -> IptvPlaylist) = graph.store.updatePlaylist(playlist.id, edit)
+    menuFor?.let { g ->
+        fun close() {
+            menuFor = null
+            showGroups()
+        }
+        val choices: List<Pair<String, () -> Unit>> = when (g) {
+            FAVOURITES_GROUP -> listOf("Reorder channels" to { menuFor = null; nav.open(Screen.ChannelOrder) })
+            ALL_GROUP -> listOf("Hide group" to { change { it.copy(showAll = false) }; close() })
+            else -> listOf(
+                "Hide group" to { change { it.copy(hidden = it.hidden + g) }; close() },
+                "Rename group" to { menuFor = null; renaming = g },
+            )
+        }
+        GuideMenu(groupLabel(g, playlist), choices, ::close)
+    }
+    renaming?.let { g ->
+        RenameDialog("Rename group", g, playlist.groupName(g), { name ->
+            change { it.copy(groupNames = if (name == null) it.groupNames - g else it.groupNames + (g to name)) }
+        }) {
+            renaming = null
+            showGroups()
+        }
+    }
     // Back from the channels brings the groups out before the tabs.
-    BackHandler(tv && wide && !groupsOpen && !nav.railOpen) { runCatching { backToGroups().requestFocus() } }
+    BackHandler(tv && wide && !groupsOpen && !nav.railOpen) { showGroups() }
     LaunchedEffect(chosenNow) {
         if (chosenNow == 0) return@LaunchedEffect
         listState.scrollToItem(0)
@@ -178,12 +247,15 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
         }
     }
 
-    if (wide) Row(Modifier.fillMaxSize()) {
-        val width by animateDpAsState(if (!tv || groupsOpen) 190.dp else 0.dp, label = "groups")
+    val groupsPane: @Composable () -> Unit = {
+        val width = if (!tv || groupsOpen) 190.dp else 0.dp
         // Put away just off the left edge, where pressing Left still finds it, and on the group last chosen.
         Box(
             Modifier.width(width).fillMaxHeight().focusRequester(groupColumn)
-                .onFocusChanged { if (it.hasFocus) groupsOpen = true }
+                .onFocusChanged {
+                    inGroups = it.hasFocus
+                    if (it.hasFocus) groupsOpen = true
+                }
                 .focusProperties {
                     enter = {
                         if (groupState.layoutInfo.visibleItemsInfo.any { it.index == groups.indexOf(group) + 1 }) currentGroup else FocusRequester.Default
@@ -203,15 +275,36 @@ private fun Channels(nav: Nav, playlist: IptvPlaylist, live: LiveState.Ready) {
                 }
             }
             items(groups) { g ->
-                FocusCard({ picked = g; if (tv) chosenNow++ }, (if (g == group) Modifier.focusRequester(currentGroup) else Modifier).fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false) {
+                FocusCard({
+                    picked = g
+                    if (tv) {
+                        chosenNow++
+                        graph.store.update { it.copy(lastGroup = g) }
+                    }
+                }, (if (g == group) Modifier.focusRequester(currentGroup) else Modifier).fillMaxWidth(), color = if (g == group) Live.copy(alpha = 0.25f) else Ink, focusKey = "group:$g", grow = false, onLongClick = if (tv && g != YOUTUBE_GROUP) ({ menuFor = g }) else null) {
                     Text(groupLabel(g, playlist), Modifier.padding(12.dp, 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         }
         }
+    }
+
+    // With nothing playing, the last channel starts in the guide's preview, if that's wanted.
+    LaunchedEffect(Unit) {
+        val saved = graph.store.state.value
+        if (!tv || saved.startLive != StartLive.LIVE_TAB || nav.mini != null || nav.stack.isNotEmpty()) return@LaunchedEffect
+        lastPlayer(saved, lives)?.takeIf { !it.youtube }?.let(nav::preview)
+    }
+
+    if (tv) {
+        val empty = if (group == FAVOURITES_GROUP) "No favourites yet. Hold OK on a channel to add one." else "Nothing to show. Choose Edit groups to show some channels again."
+        GuideGrid(nav, channels, group, empty, listState, firstChannel, { groupsOpen = false }, groupsPane) { showGroups() }
+    } else if (wide) Row(Modifier.fillMaxSize()) {
+        groupsPane()
         Row(
-            Modifier.weight(1f).fillMaxHeight().onFocusChanged { if (it.hasFocus) groupsOpen = false }
+            Modifier.weight(1f).fillMaxHeight()
+                .onFocusChanged { if (it.hasFocus) groupsOpen = false }
                 // Left leads to the groups, not past them to the tabs hidden in the same place.
                 .focusProperties { exit = { if (tv && it == FocusDirection.Left) backToGroups() else FocusRequester.Default } }
                 .focusGroup(),

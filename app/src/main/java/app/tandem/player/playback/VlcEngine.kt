@@ -1,5 +1,6 @@
 package app.tandem.player.playback
 
+import app.tandem.player.data.BufferSize
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,9 +24,9 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
 /** Plays with VLC, which brings its own decoders for formats the device's chip handles badly or not at all. */
-class VlcEngine(private val context: Context, private val live: Boolean = false) : Engine() {
+class VlcEngine(private val context: Context, private val live: Boolean = false, buffer: BufferSize = BufferSize.NORMAL) : Engine() {
     // Less is held back on live TV, so that changing channel is quicker.
-    private val vlc = LibVLC(context, arrayListOf("--network-caching=${if (live) 1500 else 3000}", "--http-reconnect", "--avcodec-skiploopfilter=0"))
+    private val vlc = LibVLC(context, arrayListOf("--network-caching=${if (!live) 3000 else when (buffer) { BufferSize.LOW -> 700; BufferSize.NORMAL -> 1500; BufferSize.HIGH -> 5000 }}", "--http-reconnect", "--avcodec-skiploopfilter=0"))
     private val player = MediaPlayer(vlc)
     /** Stopping and releasing wait for the network, so they happen here, one at a time. */
     private val closer = Executors.newSingleThreadExecutor()

@@ -63,7 +63,7 @@ fun GroupChannelsScreen(playlistId: String, group: String) {
         }
     }
     renaming?.let { c ->
-        RenameDialog("Rename channel", c.listed, c.name, { name ->
+        RenameDialog("Rename channel", state.nameTrims.clean(c.listed), c.name, { name ->
             change { it.copy(channelNames = if (name == null) it.channelNames - c.id else it.channelNames + (c.id to name)) }
         }) { renaming = null }
     }

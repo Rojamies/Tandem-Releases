@@ -1,5 +1,6 @@
 package app.tandem.player.ui
 
+import androidx.compose.material.icons.filled.Tune
 import app.tandem.player.cast.CastPanel
 import app.tandem.player.cast.CastMedia
 import app.tandem.player.cast.CastButton
@@ -180,8 +181,9 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     val kind = playerFor(channels[index])
     val youtube = kind == null
     fun current() = screen.channels[screen.index]
-    val engine = remember(kind) {
-        if (kind == null) YouTubeEngine(context) else if (kind == EngineKind.VLC) VlcEngine(context.applicationContext, live = true) else ExoEngine(context.applicationContext, live = true)
+    val engine = remember(kind, state.liveBuffer) {
+        if (kind == null) YouTubeEngine(context) else if (kind == EngineKind.VLC) VlcEngine(context.applicationContext, live = true, buffer = state.liveBuffer)
+        else ExoEngine(context.applicationContext, live = true, buffer = state.liveBuffer)
     }
 
     // Ways to try a channel, in order; each failure moves to the next.
@@ -268,8 +270,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
         }
     }
 
-    // A TV's channel heard behind the guide is sound alone.
-    val unseen = isTv && docked
+    // A TV's channel heard away from the guide is sound alone.
+    val unseen = isTv && docked && !(nav.stack.isEmpty() && nav.tab == Tab.LIVE)
     DisposableEffect(engine) {
         // Stopping the player this one takes over from says nothing about this one.
         stopped = false
@@ -396,7 +398,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     LaunchedEffect(overlayAt) {
         visible = true
         // Longer on a phone's YouTube stream, as the player moves when the title bar goes.
-        delay(if (youtube && !isTv) 10_000 else 5000)
+        delay(if (youtube && !isTv) 10_000 else state.infoSeconds * 1000L)
         visible = false
     }
     val scope = rememberCoroutineScope()
@@ -428,7 +430,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     // Live has no pause worth keeping: stop, and join again where the channel is now.
     // Left out for YouTube, which has no picture-in-picture or background sound.
     if (!youtube) ReportPlaying(channel.name, { "Live TV" }, { playing }, { playing = true; resume() }, { playing = false; stop() })
-    // Also on coming back to a channel that was heard from the guide.
+    // Also on coming back to a channel from its preview.
     LaunchedEffect(docked) {
         if (docked) {
             recents = null
@@ -464,6 +466,9 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     // A TV's choice of quality for a YouTube stream, shown under the player.
     var qualities by remember { mutableStateOf(false) }
     var qualitiesAt by remember { mutableLongStateOf(0L) }
+    // Audio, captions and the rest, brought up with OK while the info card is showing.
+    var options by remember { mutableStateOf(false) }
+    LaunchedEffect(channel.id, docked) { options = false }
     fun closeQualities() {
         qualities = false
         runCatching { focus.requestFocus() }
@@ -482,7 +487,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             if (isTv && youtube) {
                 qualitiesAt = System.nanoTime()
                 qualities = true
-            }
+            } else if (isTv) options = true
         }
     }
     BackHandler(!docked && qualities) { closeQualities() }
@@ -618,12 +623,13 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             val shaped = !stretched && engine.aspect >= 1f
             if (!unseen) key(engine) { engine.Picture(if (shaped) Modifier.aspectRatio(engine.aspect) else Modifier.fillMaxSize()) }
         }
-        if (!youtube && buffering && error == null && !(docked && isTv)) CircularProgressIndicator(Modifier.align(Alignment.Center), Live)
+        if (!youtube && buffering && error == null && !unseen) CircularProgressIndicator(Modifier.align(Alignment.Center), Live)
         if (!youtube && !bare && visible && error == null) {
             if (!isTv) Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.SpaceBetween) {
                 TouchButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { nav.exitPlayer(canDock) }
                 Row {
                     CastButton()
+                    TouchButton(Icons.Filled.Tune, "Options") { options = true }
                     TouchButton(Icons.Filled.AspectRatio, if (state.stretch) "Show the video's own shape" else "Stretch to fill the screen") {
                         graph.store.update { it.copy(stretch = !it.stretch) }
                         overlayAt = System.nanoTime()
@@ -635,7 +641,11 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             LiveInfo(channel, index, channels.size, Modifier.align(Alignment.BottomCenter))
             if (isTv) PictureSpec(channel.id, Modifier.align(Alignment.TopEnd))
         }
-        if (error != null && bare && !isTv) Text("Channel stopped", Modifier.align(Alignment.Center), color = Color.White, style = MaterialTheme.typography.bodySmall)
+        if (error != null && bare) Text("Channel stopped", Modifier.align(Alignment.Center), color = Color.White, style = MaterialTheme.typography.bodySmall)
+        if (options && !bare && !youtube) LiveOptions(nav, engine) {
+            options = false
+            runCatching { focus.requestFocus() }
+        }
         if (casting && !bare) CastPanel(channel.name, "Live TV", true, { nav.exitPlayer(false) }, { zap(-1) }, { zap(1) })
         recents?.takeIf { !bare && !youtube }?.let { list ->
             RecentBar(list, Modifier.align(Alignment.BottomCenter)) { c ->
