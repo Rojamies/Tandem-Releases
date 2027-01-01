@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tandem.player.addons.posterFor
 import app.tandem.player.iptv.cardName
 import app.tandem.player.addons.Addon
 import app.tandem.player.addons.AddonClient
@@ -171,7 +172,7 @@ fun HomeScreen(nav: Nav) {
                     val watch = state.watch(key)
                     val episodeId = next?.id ?: p.key.takeIf { p.type != "movie" }
                     PosterCard(
-                        p.title, if (next != null) "Next: $subtitle" else subtitle, p.poster, "watch:${p.metaId.ifEmpty { p.key }}",
+                        p.title, if (next != null) "Next: $subtitle" else subtitle, posterFor(p.metaId, p.poster), "watch:${p.metaId.ifEmpty { p.key }}",
                         { actions.run("Getting your stream…") { resume(nav, p, episodeId) } }, Modifier.width(130.dp * posterScale()), watch.resume?.fraction, onLongClick = { menu = true },
                     )
                     val choices = listOf(
@@ -370,7 +371,7 @@ fun DetailsScreen(nav: Nav, type: String, id: String) {
         LazyColumn(Modifier.fillMaxSize().swipeTabs(seasons, season) { season = it }, scroll, PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    if (LocalUiMode.current.wide) AsyncImage(m.poster, null, Modifier.width(150.dp).aspectRatio(2f / 3f), contentScale = ContentScale.Crop)
+                    if (LocalUiMode.current.wide) AsyncImage(posterFor(m.id, m.poster), null, Modifier.width(150.dp).aspectRatio(2f / 3f), contentScale = ContentScale.Crop)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Text(listOfNotNull(m.releaseInfo, m.runtime, m.rating?.let { "IMDb $it" }, m.genres.take(3).joinToString(", ").ifEmpty { null }).joinToString("   "), color = Muted)

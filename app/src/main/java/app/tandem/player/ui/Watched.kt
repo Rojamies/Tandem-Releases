@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.tandem.player.addons.posterFor
 import app.tandem.player.data.WatchState
 import app.tandem.player.data.watch
 import app.tandem.player.graph
@@ -96,7 +97,7 @@ fun TitlePoster(
     val ticked = watch?.watched ?: (state.marks[id]?.watched == true)
     var menu by remember { mutableStateOf(false) }
     PosterCard(
-        name, year, poster, key, onClick, modifier, watch?.resume?.fraction, initial,
+        name, year, posterFor(id, poster), key, onClick, modifier, watch?.resume?.fraction, initial,
         watched = ticked, onLongClick = if (watch != null || type == "series") ({ menu = true }) else null,
     )
     val context = LocalContext.current.applicationContext

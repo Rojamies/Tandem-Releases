@@ -77,7 +77,8 @@ class SearchState {
 private suspend fun search(found: Found, addons: List<Addon>, type: String, query: String) = coroutineScope {
     val catalogs: List<Pair<Addon, Catalog>> =
         addons.flatMap { a -> a.catalogs.filter { it.type == type && it.searchable && !it.unusable }.map { a to it } }
-    found.items = emptyList()
+    // What was found for fewer letters stays up until the new answers arrive.
+    var all = emptyList<MetaPreview>()
     found.failed = false
     found.loading = true
     // All asked at once, and listed in the person's add-on order.
@@ -97,13 +98,17 @@ private suspend fun search(found: Found, addons: List<Addon>, type: String, quer
     for (answer in answers) {
         val some = answer.await()
         if (some == null) failures++
-        else found.items = found.items + some.filter { m ->
-            // Two add-ons may know one title by different ids, so the name and year are compared too.
-            val newId = seen.add("id:${m.id}")
-            val newName = m.year == null || seen.add("name:${m.name.lowercase()}|${m.year}")
-            newId && newName
+        else {
+            all = all + some.filter { m ->
+                // Two add-ons may know one title by different ids, so the name and year are compared too.
+                val newId = seen.add("id:${m.id}")
+                val newName = m.year == null || seen.add("name:${m.name.lowercase()}|${m.year}")
+                newId && newName
+            }
+            found.items = all
         }
     }
+    found.items = all
     found.failed = catalogs.isNotEmpty() && failures == catalogs.size
     found.loading = false
 }
@@ -124,18 +129,24 @@ fun SearchScreen(nav: Nav) {
         s.query = text.trim()
         graph.store.noteSearch(text)
     }
-    // Searches by itself once typing pauses.
+    // Searches by itself as the person types, once there is the briefest gap.
     LaunchedEffect(s.typed) {
         val t = s.typed.trim()
         if (t == s.query) return@LaunchedEffect
         if (t.isEmpty()) s.query = "" else if (t.length >= 2) {
-            delay(700)
+            delay(250)
             s.query = t
         }
     }
     LaunchedEffect(s.query, addons) {
         val wanted = s.query to addons
-        if (s.query.isEmpty() || s.done == wanted) return@LaunchedEffect
+        if (s.query.isEmpty()) {
+            s.movies.items = emptyList()
+            s.shows.items = emptyList()
+            s.done = null
+            return@LaunchedEffect
+        }
+        if (s.done == wanted) return@LaunchedEffect
         s.done = null
         coroutineScope {
             async { search(s.movies, addons, "movie", s.query) }
