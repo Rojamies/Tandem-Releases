@@ -2,6 +2,27 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.8.0: Live TV Overhaul / TV Guide (January 1, 2027)
+
+### TV guide
+- The Live TV channel list is now a cable-style guide, with channels down the side and time across.
+- The channel you're watching keeps playing in a preview at the top, without your TV switching refresh rate.
+- A panel shows the highlighted programme, and the sport when the listing makes it clear.
+- OK watches a channel, or previews it first if you prefer.
+- Hold OK on a channel to favourite, rename or hide it, or on a group to hide, rename or reorder.
+- Choose how many channels and how much time show, which group comes first, and how often listings update.
+- Away from the guide, the channel carries on as sound only.
+
+### In the player
+- Audio, captions, sleep timer, picture shape and buffer size. TV: press OK twice. Phones: tap Options.
+- Movies and shows have a sleep timer too.
+
+### Phones and TV
+- Start on the last channel you watched (off by default).
+- Leave prefixes and suffixes such as US: or FHD off channel names.
+- Choose how long the info card stays up.
+- Programme listings are saved, so they show sooner.
+
 ## 0.7.8 (January 1, 2027)
 - Seek through movies and episodes on the time bar. Phones: hold and slide. TVs: press Up from the controls, then Left or Right (15 seconds a press, up to 30 a step while held).
 - Live TV: move the YouTube group up or down, under Edit groups.
