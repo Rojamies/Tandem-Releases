@@ -1,5 +1,9 @@
 package app.tandem.player.ui
 
+import app.tandem.player.cast.CastPanel
+import app.tandem.player.cast.CastMedia
+import app.tandem.player.cast.CastButton
+import app.tandem.player.cast.Cast
 import androidx.compose.material.icons.filled.Check
 import app.tandem.player.data.YouTubeQuality
 import android.app.Activity
@@ -227,6 +231,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     var readyAt by remember { mutableLongStateOf(0L) }
 
     fun load(on: Engine) {
+        // The TV has the channel, and many services allow one connection only.
+        if (Cast.device != null && !current().isYouTube) return
         val now = current().let { if (it.isYouTube) graph.iptv.state.value.channel(it.id) ?: it else it }
         val ways = ways(now)
         val (url, mime) = ways[attempt.coerceAtMost(ways.lastIndex)]
@@ -290,7 +296,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
     // The channel last loaded, kept when the other player takes over.
     var last by remember { mutableStateOf(current().id) }
     LaunchedEffect(engine) {
-        snapshotFlow { Triple(current().id, attempt, rejoin) }.collectLatest { (id, tried, again) ->
+        snapshotFlow { Triple(current().id, attempt, rejoin) to (Cast.device != null) }.collectLatest { (way, casting) ->
+            val (id, tried, again) = way
             // A new channel starts afresh, however it was picked.
             if (id != last) {
                 last = id
@@ -311,7 +318,10 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             // YouTube's player takes the next video as it is, which spares building it again.
             if (!youtube) engine.stop()
             delay(if (tried == 0 && again == 0) 250 else 1000)
-            load(engine)
+            if (casting && !youtube) {
+                engine.stop()
+                current().let { Cast.play(CastMedia(it.altUrl ?: it.url, it.name, "Live TV", it.logo, live = true)) }
+            } else load(engine)
         }
     }
     LaunchedEffect(engine) { snapshotFlow { engine.buffering to engine.playing }.collect { (waiting, on) -> buffering = waiting && !on } }
@@ -333,7 +343,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
                 moved = true
                 played = channel.id
             }
-            still = if ((now == last || engine.stalled) && playing && !stopped && error == null) still + 1 else 0
+            still = if ((now == last || engine.stalled) && playing && !stopped && error == null && Cast.device == null) still + 1 else 0
             last = now
             // One that hasn't started yet is given longer, and one that never has is left to fail by itself.
             if (limit > 0 && (moved && still >= limit || !moved && played == channel.id && still >= maxOf(15, limit * 3))) {
@@ -436,7 +446,8 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             resume()
         }
     }
-    val canDock = !isTv && state.miniPlayer && error == null && !youtube
+    val casting = !isTv && !youtube && Cast.device != null
+    val canDock = !isTv && state.miniPlayer && error == null && !youtube && !casting
     BackHandler(!docked) { nav.exitPlayer(canDock) }
     // On a TV, Back first puts the info card away.
     BackHandler(!docked && isTv && visible && error == null && recents == null) { visible = false }
@@ -612,6 +623,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             if (!isTv) Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.SpaceBetween) {
                 TouchButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { nav.exitPlayer(canDock) }
                 Row {
+                    CastButton()
                     TouchButton(Icons.Filled.AspectRatio, if (state.stretch) "Show the video's own shape" else "Stretch to fill the screen") {
                         graph.store.update { it.copy(stretch = !it.stretch) }
                         overlayAt = System.nanoTime()
@@ -624,6 +636,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             if (isTv) PictureSpec(channel.id, Modifier.align(Alignment.TopEnd))
         }
         if (error != null && bare && !isTv) Text("Channel stopped", Modifier.align(Alignment.Center), color = Color.White, style = MaterialTheme.typography.bodySmall)
+        if (casting && !bare) CastPanel(channel.name, "Live TV", true, { nav.exitPlayer(false) }, { zap(-1) }, { zap(1) })
         recents?.takeIf { !bare && !youtube }?.let { list ->
             RecentBar(list, Modifier.align(Alignment.BottomCenter)) { c ->
                 closeRecents()

@@ -41,7 +41,7 @@ android {
         targetSdk = 35
         versionCode = 100 + build
         // The version people see. Raise it for every release.
-        versionName = "0.7.6"
+        versionName = "0.7.7"
         buildConfigField("int", "BUILD", "$build")
         buildConfigField("boolean", "TEST_BUILD", "$testBuild")
         // Test builds always stay with the private repository.
@@ -55,6 +55,10 @@ android {
 
     // Removes the permissions that only the updater needs.
     if (fdroid) sourceSets.getByName("release").manifest.srcFile("src/fdroid/AndroidManifest.xml")
+
+    // Casting to a TV needs Google's library, which F-Droid doesn't accept, so that build gets a stand-in.
+    sourceSets.getByName("main").java.srcDir(if (fdroid) "src/nocast/java" else "src/cast/java")
+    if (!fdroid) listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/cast/AndroidManifest.xml") }
 
     // Leaves out a list of libraries that only Google can read, which F-Droid doesn't accept.
     dependenciesInfo {
@@ -132,6 +136,8 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
     implementation("com.google.zxing:core:3.3.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+
+    if (!fdroid) implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

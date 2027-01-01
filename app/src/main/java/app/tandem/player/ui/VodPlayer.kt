@@ -1,5 +1,9 @@
 package app.tandem.player.ui
 
+import app.tandem.player.cast.CastPanel
+import app.tandem.player.cast.CastMedia
+import app.tandem.player.cast.CastButton
+import app.tandem.player.cast.Cast
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -161,7 +165,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
     }
 
     DisposableEffect(engine) {
-        engine.load(Source(r.url, r.headers, chooseSubtitles(r.subtitles)), startAt)
+        if (isTv || Cast.device == null) engine.load(Source(r.url, r.headers, chooseSubtitles(r.subtitles)), startAt)
         onDispose { save(); engine.release() }
     }
     LifecycleStartEffect(engine) {
@@ -173,6 +177,27 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
             engine.hidePicture()
         }
     }
+    // While the video is on a TV, this player is stopped and only follows along. It takes over again after.
+    val casting = !isTv && Cast.device != null
+    var wasCasting by remember(engine) { mutableStateOf(false) }
+    LaunchedEffect(engine, casting, r.url) {
+        if (casting) {
+            wasCasting = true
+            engine.stop()
+            Cast.play(CastMedia(r.url, r.title, r.subtitle, r.poster, startMs = position))
+        } else if (wasCasting) {
+            wasCasting = false
+            engine.load(Source(r.url, r.headers, chooseSubtitles(r.subtitles)), position)
+        }
+    }
+    LaunchedEffect(casting, Cast.position, Cast.duration) {
+        if (casting && Cast.duration > 0) {
+            position = Cast.position
+            duration = Cast.duration
+        }
+    }
+    LaunchedEffect(casting) { while (casting) { delay(10_000); save() } }
+    LaunchedEffect(casting, Cast.ended, next) { if (casting && Cast.ended && state.autoplayNext) playNext() }
     ReportPlaying(r.title, { screen.request.subtitle }, { engine.playing || engine.stalled || advancing }, { engine.play() }, { engine.pause(); save() })
     LaunchedEffect(engine) {
         while (true) {
@@ -286,7 +311,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
             skip(side * step * 1000L)
         } else if (visible) visible = false else show()
     }
-    val canDock = !isTv && state.miniPlayer && error == null
+    val canDock = !isTv && state.miniPlayer && error == null && !casting
     if (!docked) nav.CaptureKeys(onKey)
     BackHandler(!docked) { nav.exitPlayer(canDock) }
     // On a TV, Back first puts the controls away.
@@ -323,6 +348,7 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
                     // On a line of its own, so a long episode name can't push it off the screen.
                     r.stream?.let { Text(sourceLabel(it, state), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
                 }
+                if (!isTv) CastButton()
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -371,6 +397,8 @@ fun VodPlayer(nav: Nav, screen: Screen.Vod, docked: Boolean) {
             }
         }
     }
+
+    if (casting && !bare) CastPanel(r.title, r.subtitle, false, { nav.exitPlayer(false) }, onNext = next?.let { { playNext() } })
 
     if (!bare) when (menu) {
         "audio" -> TrackMenu("Audio", engine.audio, { menu = null }) { id ->
