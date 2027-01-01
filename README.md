@@ -93,6 +93,7 @@ Copyright (C) 2026 Rojamies. Tandem is free software under the GNU General Publi
 ## Third-party software
 
 Uses [libVLC](https://code.videolan.org/videolan/libvlc-android) (LGPL 2.1 or later), unmodified.
+Casting uses Google's Cast SDK, which isn't open source. Builds made with `-Pfdroid` leave it out.
 
 ## Credits
 

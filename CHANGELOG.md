@@ -2,6 +2,11 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.7 (January 1, 2027)
+- Phones: cast live channels, movies and episodes to a TV with Google Cast. Tap the cast icon at the top of the player.
+- The TV plays the stream itself, so some video or sound formats may not work on every TV.
+- YouTube streams can't be cast yet.
+
 ## 0.7.6 (December 31, 2026)
 - Search shows results as you type, and keeps them up while new ones load.
 - Fixed the wrong poster on Star Wars: Clone Wars (2003).
