@@ -2,6 +2,12 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.8 (January 1, 2027)
+- Seek through movies and episodes on the time bar. Phones: hold and slide. TVs: press Up from the controls, then Left or Right (15 seconds a press, up to 30 a step while held).
+- Live TV: move the YouTube group up or down, under Edit groups.
+- Live TV: show or hide the Favourites and All channels groups, under Edit groups.
+- The cast menu now says that add-on streams usually won't play on the TV.
+
 ## 0.7.7 (January 1, 2027)
 - Phones: cast live channels, movies and episodes to a TV with Google Cast. Tap the cast icon at the top of the player.
 - The TV plays the stream itself, so some video or sound formats may not work on every TV.
