@@ -2,6 +2,11 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.7.6 (December 31, 2026)
+- Search shows results as you type, and keeps them up while new ones load.
+- Fixed the wrong poster on Star Wars: Clone Wars (2003).
+- Seen another wrong poster? Report it and it can be corrected.
+
 ## 0.7.5a (December 31, 2026)
 
 ### YouTube livestreams (beta)
