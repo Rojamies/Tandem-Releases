@@ -65,6 +65,14 @@ interface IptvSource {
     suspend fun guide(channel: Channel): List<Program>
 }
 
+private fun unzip(input: InputStream): InputStream {
+    val s = BufferedInputStream(input)
+    s.mark(2)
+    val gz = s.read() == 0x1f && s.read() == 0x8b
+    s.reset()
+    return if (gz) GZIPInputStream(s) else s
+}
+
 class XtreamSource(private val c: IptvConfig) : IptvSource {
     private val base: HttpUrl = normaliseServer(c.server)
 
@@ -145,6 +153,18 @@ class XtreamSource(private val c: IptvConfig) : IptvSource {
         return out
     }
 
+    /**
+     * Every wanted channel's titles in one download, by guide id. Descriptions are left out, as this is only
+     * searched and can run to a great many programmes.
+     */
+    suspend fun fullGuide(wanted: Set<String>): Map<String, List<Program>> {
+        val url = base.newBuilder().addPathSegment("xmltv.php")
+            .addQueryParameter("username", c.username).addQueryParameter("password", c.password).build()
+        return http.fetch(Request.Builder().url(url).build()) { r ->
+            unzip(r.body!!.byteStream()).use { XmltvParser.parse(it, wanted, System.currentTimeMillis(), SEARCH_HOURS, describe = false) }
+        }
+    }
+
     override suspend fun guide(channel: Channel): List<Program> {
         val id = channel.id.removePrefix("xc:")
         return getJson(api("get_short_epg", "stream_id" to id, "limit" to "24"))
@@ -205,19 +225,14 @@ class M3uSource(private val c: IptvConfig, private val scope: CoroutineScope) : 
         return ChannelList(list.channels, emptyList())
     }
 
+    /** What has arrived of the guide, by guide id, without waiting. */
+    fun listings(epgId: String): List<Program> = guide[epgId].orEmpty()
+
     override suspend fun guide(channel: Channel): List<Program> {
         // Only the first guide is waited for; a newer one takes its place when it arrives.
         if (guide.isEmpty()) guideJob?.join()
         val now = System.currentTimeMillis()
         return guide[channel.epgId?.lowercase()].orEmpty().filter { it.stop > now }
-    }
-
-    private fun unzip(input: InputStream): InputStream {
-        val s = BufferedInputStream(input)
-        s.mark(2)
-        val gz = s.read() == 0x1f && s.read() == 0x8b
-        s.reset()
-        return if (gz) GZIPInputStream(s) else s
     }
 }
 
@@ -225,7 +240,7 @@ object XmltvParser {
     private val time = Regex("""^(\d{14}|\d{12})\s*([+-])?(\d{2})?:?(\d{2})?""")
 
     /** Keeps only the next day for channels in the playlist, since full guides can be huge. */
-    fun parse(input: InputStream, wanted: Set<String>, now: Long): Map<String, List<Program>> {
+    fun parse(input: InputStream, wanted: Set<String>, now: Long, hours: Int = 24, describe: Boolean = true): Map<String, List<Program>> {
         val out = HashMap<String, MutableList<Program>>()
         val p = Xml.newPullParser()
         p.setInput(input, null)
@@ -235,7 +250,7 @@ object XmltvParser {
             if (channel !in wanted) continue
             val start = parseTime(p.getAttributeValue(null, "start")) ?: continue
             val stop = parseTime(p.getAttributeValue(null, "stop")) ?: (start + HOUR)
-            if (stop < now || start > now + 24 * HOUR) continue
+            if (stop < now || start > now + hours * HOUR) continue
             var title = ""
             var desc = ""
             while (!(p.next() == XmlPullParser.END_TAG && p.name == "programme")) {
@@ -243,7 +258,7 @@ object XmltvParser {
                 if (p.eventType != XmlPullParser.START_TAG) continue
                 when (p.name) {
                     "title" -> if (title.isEmpty()) title = p.nextText()
-                    "desc" -> if (desc.isEmpty()) desc = p.nextText()
+                    "desc" -> if (describe && desc.isEmpty()) desc = p.nextText()
                 }
             }
             out.getOrPut(channel) { ArrayList() } += Program(title, desc, start, stop)
@@ -279,11 +294,12 @@ sealed interface LiveState {
         val byId: Map<String, Channel> = channels.associateBy { it.id }
 
         /** With the person's names in place of the service's, and what they trim left off the rest. */
-        fun renamed(names: Map<String, String>, trims: NameTrims): Ready =
-            if (trims == NameTrims() && names.keys.none { it in byId }) this
+        fun renamed(names: Map<String, String>, trims: NameTrims, icons: Map<String, String> = emptyMap()): Ready =
+            if (trims == NameTrims() && names.keys.none { it in byId } && icons.keys.none { it in byId }) this
             else Ready(channels.map { c ->
                 val name = names[c.id] ?: trims.clean(c.listed)
-                if (name == c.name) c else c.copy(name = name)
+                val logo = icons[c.id] ?: c.logo
+                if (name == c.name && logo == c.logo) c else c.copy(name = name, logo = logo)
             }, groups)
     }
 }
@@ -310,14 +326,20 @@ class IptvRepository(private val guideFile: File? = null) {
     private val _state = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     private val names = MutableStateFlow<Map<String, String>>(emptyMap())
     private val trims = MutableStateFlow(NameTrims())
+    private val icons = MutableStateFlow<Map<String, String>>(emptyMap())
     /** By playlist id. */
-    val state: StateFlow<Map<String, LiveState>> = combine(_state, names, trims) { lives, renames, cut ->
-        lives.mapValues { (id, l) -> if (l is LiveState.Ready && id != YOUTUBE) l.renamed(renames, cut) else l }
+    val state: StateFlow<Map<String, LiveState>> = combine(_state, names, trims, icons) { lives, renames, cut, logos ->
+        lives.mapValues { (id, l) -> if (l is LiveState.Ready && id != YOUTUBE) l.renamed(renames, cut, logos) else l }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** Text the person has chosen to leave off channel names. */
     fun trim(cut: NameTrims) {
         trims.value = cut
+    }
+
+    /** The icons the person picked, by channel id. */
+    fun icons(channels: Map<String, String>) {
+        icons.value = channels
     }
 
     /** The person's own channel names, by channel id. */
@@ -360,7 +382,59 @@ class IptvRepository(private val guideFile: File? = null) {
         }
     }
 
+    /** Where the whole-guide download for search has got to. [version] goes up as each one lands. */
+    data class FullGuide(val loading: Boolean = false, val failed: Boolean = false, val version: Int = 0)
+
+    private class Titles(val at: Long, val byId: Map<String, List<Program>>)
+
+    private val titles = ConcurrentHashMap<String, Titles>()
+    private val _fullGuide = MutableStateFlow(FullGuide())
+    val fullGuide: StateFlow<FullGuide> = _fullGuide
+    private var titlesJob: Job? = null
+
+    /**
+     * Fetches each Xtream service's whole guide, for search, unless what there is will still do. M3U playlists
+     * already have theirs. It carries on if the person leaves search meanwhile.
+     */
+    @Synchronized
+    fun loadFullGuides() {
+        if (titlesJob?.isActive == true) return
+        titlesJob = scope.launch {
+            entries.forEach { (id, entry) ->
+                val source = entry.source as? XtreamSource ?: return@forEach
+                val now = System.currentTimeMillis()
+                // Only the next few hours are kept, so it goes out of date sooner than the setting may say.
+                val keep = minOf(guideMaxAge, 3 * HOUR)
+                if (titles[id]?.let { now - it.at < keep } == true) return@forEach
+                val channels = (_state.value[id] as? LiveState.Ready)?.channels ?: return@forEach
+                _fullGuide.update { it.copy(loading = true) }
+                val found = try {
+                    source.fullGuide(channels.mapNotNullTo(HashSet()) { it.epgId?.lowercase() })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Including running out of memory: a guide too big for the device must not take the app down.
+                    null
+                }
+                if (entries[id] !== entry) return@forEach
+                // After a failure it keeps what there was, and asks again in a quarter of an hour.
+                titles[id] = if (!found.isNullOrEmpty()) Titles(now, found)
+                else Titles(now - keep + 15 * MINUTE, titles[id]?.byId.orEmpty())
+                _fullGuide.update { it.copy(failed = found.isNullOrEmpty(), version = it.version + 1) }
+            }
+            _fullGuide.update { it.copy(loading = false) }
+        }
+    }
+
+    /** What search knows of a channel's listings: the whole guide where there is one, else what has been fetched. */
+    fun searchListings(channel: Channel): List<Program> {
+        val epg = channel.epgId?.lowercase()
+        val whole = epg?.let { titles[channel.playlist]?.byId?.get(it) ?: (entries[channel.playlist]?.source as? M3uSource)?.listings(it) }
+        return whole?.takeIf { it.isNotEmpty() } ?: cachedGuide(channel)
+    }
+
     private fun forgetGuide(playlist: String) {
+        titles.remove(playlist)
         guideCache.keys.removeAll { it.startsWith("$playlist/") }
     }
 

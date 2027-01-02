@@ -1,5 +1,6 @@
 package app.tandem.player.ui
 
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +38,7 @@ fun GroupChannelsScreen(playlistId: String, group: String) {
     val live = lives[playlistId] as? LiveState.Ready ?: return Busy("Loading channels…", Modifier.fillMaxWidth())
     val channels = remember(live, group) { live.channels.filter { it.group == group } }
     var renaming by remember { mutableStateOf<Channel?>(null) }
+    var iconFor by remember { mutableStateOf<Channel?>(null) }
     fun change(edit: (IptvPlaylist) -> IptvPlaylist) = graph.store.updatePlaylist(playlistId, edit)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -58,10 +60,12 @@ fun GroupChannelsScreen(playlistId: String, group: String) {
                     { change { it.copy(hiddenChannels = if (off) it.hiddenChannels - c.id else it.hiddenChannels + c.id) } },
                     Modifier.weight(1f), color = if (off) Ink else Panel, focusKey = "channel:${c.id}", initial = i == 0, grow = false,
                 ) { ShownRow(c.name, !off, Live) }
+                IconAction(Icons.Filled.Image, "Change the icon of ${c.name}", focusKey = "icon:${c.id}") { iconFor = c }
                 IconAction(Icons.Filled.Edit, "Rename ${c.name}", focusKey = "rename:${c.id}") { renaming = c }
             }
         }
     }
+    iconFor?.let { c -> ChannelIconDialog(c) { iconFor = null } }
     renaming?.let { c ->
         RenameDialog("Rename channel", state.nameTrims.clean(c.listed), c.name, { name ->
             change { it.copy(channelNames = if (name == null) it.channelNames - c.id else it.channelNames + (c.id to name)) }

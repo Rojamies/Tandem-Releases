@@ -73,6 +73,8 @@ data class IptvPlaylist(
     val groupNames: Map<String, String> = emptyMap(),
     /** The person's own names for channels, by channel id. */
     val channelNames: Map<String, String> = emptyMap(),
+    /** Channel icons the person picked, by channel id, as web addresses. */
+    val channelLogos: Map<String, String> = emptyMap(),
     /** Whether this service's films and shows are offered among the streams. */
     val vod: Boolean = true,
     val hiddenMovieGroups: Set<String> = emptySet(),
@@ -275,6 +277,8 @@ data class AppState(
     val infoSeconds: Int = 5,
     /** Synced. Text left off channel names. */
     val nameTrims: NameTrims = NameTrims(),
+    /** Synced. Channels without an icon are given one from an online collection, by name. */
+    val findLogos: Boolean = true,
     /** The player for movies and shows. */
     val engine: EngineKind = EngineKind.VLC,
     /** The player for live TV. */
@@ -353,6 +357,7 @@ enum class Section(val read: (AppState) -> Any?, val copy: (from: AppState, to: 
     ADDONS({ it.addons to it.offHome }, { f, t -> t.copy(addons = f.addons, offHome = f.offHome) }),
     PREFERENCES({ it.autoplayNext }, { f, t -> t.copy(autoplayNext = f.autoplayNext) }),
     UPDATES({ it.githubToken }, { f, t -> t.copy(githubToken = f.githubToken) }),
+    LOGOS({ it.findLogos }, { f, t -> t.copy(findLogos = f.findLogos) }),
     NAME_TRIMS({ it.nameTrims }, { f, t -> t.copy(nameTrims = f.nameTrims) }),
     VOD_FILTER({ it.vodFilter }, { f, t -> t.copy(vodFilter = f.vodFilter) }),
     YOUTUBE(

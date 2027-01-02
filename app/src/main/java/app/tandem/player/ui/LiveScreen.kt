@@ -56,7 +56,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -70,7 +69,6 @@ import app.tandem.player.iptv.LiveState
 import app.tandem.player.iptv.Program
 import app.tandem.player.iptv.YOUTUBE
 import app.tandem.player.iptv.channel
-import coil.compose.AsyncImage
 import java.util.Date
 import kotlinx.coroutines.delay
 
@@ -335,8 +333,14 @@ fun ChannelRow(
     val guide = rememberGuide(c)
     val now = System.currentTimeMillis()
     val on = guide.firstOrNull { it.isOn(now) }
+    var menu by remember { mutableStateOf(false) }
+    var icon by remember { mutableStateOf(false) }
+    if (menu) ChoiceMenu(c.name, listOf(Choice("Change icon") { icon = true })) { menu = false }
+    if (icon) ChannelIconDialog(c) { icon = false }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FocusCard(onClick, modifier.weight(1f), focusKey = "ch:${c.id}", initial = initial, grow = false, onFocus = onFocus) {
+        FocusCard(onClick, modifier.weight(1f), focusKey = "ch:${c.id}", initial = initial, grow = false, onFocus = onFocus,
+            // YouTube streams aren't in a playlist to keep the choice in.
+            onLongClick = if (c.playlist == YOUTUBE) null else ({ menu = true })) {
             Row(Modifier.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 ChannelLogo(c, Modifier.size(56.dp, 40.dp))
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
@@ -376,11 +380,7 @@ fun rememberGuide(c: Channel, wait: Long = 350): List<Program> {
     return guide
 }
 
-@Composable
-fun ChannelLogo(c: Channel, modifier: Modifier) = Box(modifier, Alignment.Center) {
-    if (c.logo != null) AsyncImage(c.logo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-    else Text(c.name.take(3).uppercase(), color = Muted, fontWeight = FontWeight.Bold)
-}
+
 
 @Composable
 fun Schedule(c: Channel, count: Int) {

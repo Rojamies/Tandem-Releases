@@ -268,6 +268,12 @@ fun SettingsPageScreen(nav: Nav, group: SettingsGroup) {
                     Hint("High helps a channel that stutters, but takes longer to start. Low starts sooner.")
                     Choices("buffer", BufferSize.entries, state.liveBuffer, { it.label }, Live) { v -> graph.store.update { it.copy(liveBuffer = v) } }
                 }
+                Section("Channel icons", Live) {
+                    Hint("Gives channels without an icon one from the free tv-logos collection, matched by name, when it has a transparent background. To pick one yourself, hold a channel.")
+                    Choices("find-logos", listOf(true, false), state.findLogos, { if (it) "Find missing icons" else "Off" }, Live) { v ->
+                        graph.store.update { it.copy(findLogos = v) }
+                    }
+                }
                 Section("Channel names", Live) {
                     Hint("Text to leave off the start or end of channel names, such as US: or FHD. Put commas between several. Names you've typed yourself stay as they are.")
                     var front by remember(state.nameTrims) { mutableStateOf(state.nameTrims.prefixes) }

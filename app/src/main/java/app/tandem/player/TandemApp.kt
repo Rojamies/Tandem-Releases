@@ -1,5 +1,6 @@
 package app.tandem.player
 
+import app.tandem.player.iptv.LogoLibrary
 import java.io.File
 import android.app.Application
 import app.tandem.player.addons.AddonRepository
@@ -26,6 +27,7 @@ class Graph(app: Application) {
     val iptv = IptvRepository(File(app.cacheDir, "guide.json"))
     val vod = VodRepository(app.cacheDir, iptv)
     val youtube = YouTubeLive()
+    val logos = LogoLibrary(File(app.cacheDir, "logos.txt"))
     val addons = AddonRepository()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val sync = SyncRepository(app, store, scope)
@@ -34,6 +36,13 @@ class Graph(app: Application) {
     init {
         scope.launch { store.state.map { s -> s.playlists.map { it.id to it.config } }.distinctUntilChanged().collect { iptv.load(it) } }
         scope.launch { store.state.map { s -> buildMap { s.playlists.forEach { putAll(it.channelNames) } } }.distinctUntilChanged().collect { iptv.rename(it) } }
+        scope.launch { store.state.map { s -> buildMap { s.playlists.forEach { putAll(it.channelLogos) } } }.distinctUntilChanged().collect { iptv.icons(it) } }
+        scope.launch {
+            store.state.map { it.findLogos && it.playlists.isNotEmpty() }.distinctUntilChanged().collectLatest {
+                logos.auto.value = it
+                if (it) logos.load()
+            }
+        }
         scope.launch { store.state.map { it.nameTrims }.distinctUntilChanged().collect { iptv.trim(it) } }
         scope.launch { store.state.map { it.guideRefreshHours }.distinctUntilChanged().collect { iptv.guideMaxAge = it * 3_600_000L } }
         scope.launch { store.state.map { it.youtubeKey to it.youtubeChannels }.distinctUntilChanged().collect { (key, list) -> youtube.watch(key, list) } }

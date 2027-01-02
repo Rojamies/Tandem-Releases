@@ -146,6 +146,7 @@ fun GuideGrid(
     /** The channel whose choices are up, and the one being renamed. */
     var menuFor by remember { mutableStateOf<Channel?>(null) }
     var renaming by remember { mutableStateOf<Channel?>(null) }
+    var iconFor by remember { mutableStateOf<Channel?>(null) }
     fun back() {
         menuFor = null
         renaming = null
@@ -160,6 +161,7 @@ fun GuideGrid(
                 add((if (favourite) "Remove from favourites" else "Add to favourites") to { graph.store.toggleChannel(c.id); back() })
                 if (own != null) {
                     add("Rename" to { menuFor = null; renaming = c })
+                    add("Change icon" to { menuFor = null; iconFor = c })
                     add("Hide channel" to {
                         // The remote stays where it was, on the channel that moves up.
                         val at = channels.indexOfFirst { it.id == c.id }
@@ -172,6 +174,7 @@ fun GuideGrid(
             ::back,
         )
     }
+    iconFor?.let { c -> ChannelIconDialog(c, ::back) }
     renaming?.let { c ->
         RenameDialog("Rename channel", state.nameTrims.clean(c.listed), c.name, { name ->
             graph.store.updatePlaylist(c.playlist) { it.copy(channelNames = if (name == null) it.channelNames - c.id else it.channelNames + (c.id to name)) }

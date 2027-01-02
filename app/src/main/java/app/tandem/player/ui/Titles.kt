@@ -1,5 +1,10 @@
 package app.tandem.player.ui
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -326,7 +331,7 @@ fun CatalogScreen(nav: Nav, opened: Screen.Catalog) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun DetailsScreen(nav: Nav, type: String, id: String) {
     val addons by graph.addons.addons.collectAsState()
@@ -397,12 +402,24 @@ fun DetailsScreen(nav: Nav, type: String, id: String) {
                 }
             }
             if (seasons.size > 1) item {
-                // Keeps the chosen season in sight when it was swiped to.
-                val chips = rememberLazyListState()
+                val at = seasons.indexOf(season).coerceAtLeast(0)
+                // Starts at the chosen season, and keeps it in sight when it was swiped to.
+                val chips = rememberLazyListState(maxOf(0, at - 1))
+                val chosen = remember { FocusRequester() }
                 val tv = LocalUiMode.current.isTv
-                LaunchedEffect(season) { if (!tv) chips.animateScrollToItem(maxOf(0, seasons.indexOf(season) - 1)) }
-                LazyRow(state = chips, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(seasons) { s -> Chip(if (s == 0) "Specials" else "Season $s", s == season, OnDemand, { seasonMenu = s }) { season = s } }
+                LaunchedEffect(season) { if (!tv) chips.animateScrollToItem(maxOf(0, at - 1)) }
+                LazyRow(
+                    // Coming to this row with a remote lands on the season being shown, not whichever is nearest.
+                    Modifier.focusProperties {
+                        enter = { if (chips.layoutInfo.visibleItemsInfo.any { it.index == at }) chosen else FocusRequester.Default }
+                    }.focusGroup(),
+                    chips, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(seasons) { s ->
+                        Box(if (s == season) Modifier.focusRequester(chosen) else Modifier) {
+                            Chip(if (s == 0) "Specials" else "Season $s", s == season, OnDemand, { seasonMenu = s }) { season = s }
+                        }
+                    }
                 }
             }
             if (m.episodes.isNotEmpty()) item {

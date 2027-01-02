@@ -1,5 +1,11 @@
 package app.tandem.player.ui
 
+import java.util.Date
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
+import app.tandem.player.iptv.findShowings
+import app.tandem.player.iptv.Showing
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -163,6 +169,18 @@ fun SearchScreen(nav: Nav) {
             }
         }
     }
+    // Programmes: what is on now or soon that matches, which takes the whole of each service's guide.
+    val fullGuide by graph.iptv.fullGuide.collectAsState()
+    LaunchedEffect(s.query.length >= 2, lives) { if (s.query.length >= 2) graph.iptv.loadFullGuides() }
+    val showings by produceState(emptyList<Showing>(), s.query, lives, state.playlists, fullGuide) {
+        value = if (s.query.length < 2) emptyList() else withContext(Dispatchers.Default) {
+            val visible = state.playlists.flatMap { p ->
+                (lives[p.id] as? LiveState.Ready)?.channels.orEmpty().filter { it.group !in p.hidden && it.id !in p.hiddenChannels }
+            }
+            findShowings(visible, s.query, System.currentTimeMillis(), graph.iptv::searchListings)
+        }
+    }
+    val time = rememberTimeFormat()
     val loadingChannels = state.playlists.any { lives[it.id].let { l -> l == null || l is LiveState.Loading } }
 
     val recognise = remember {
@@ -179,7 +197,7 @@ fun SearchScreen(nav: Nav) {
         item("box") {
             Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    Field(s.typed, { s.typed = it }, "Search channels, movies and TV shows", Modifier.focusRequester(box), search = true, onDone = { submit(s.typed) })
+                    Field(s.typed, { s.typed = it }, "Search channels, programmes, movies and shows", Modifier.focusRequester(box), search = true, onDone = { submit(s.typed) })
                 }
                 if (tv && state.voiceSearch && canListen) IconAction(Icons.Filled.Mic, "Voice search", focusKey = "voice") {
                     try {
@@ -232,6 +250,24 @@ fun SearchScreen(nav: Nav) {
                     }
                 }
             }
+            if (showings.isNotEmpty()) item("programmes") {
+                ResultRow("On TV") {
+                    itemsIndexed(showings, key = { _, it -> it.channel.id }) { i, (c, p) ->
+                        val whenOn = if (p.isOn(System.currentTimeMillis())) "Now" else time.format(Date(p.start))
+                        ChannelResult(c, c.id in state.channels, null, "search/tv:${c.id}", "$whenOn · ${p.title}") {
+                            graph.store.noteSearch(s.query)
+                            nav.open(Screen.LivePlayer(showings.map { it.channel }, i))
+                        }
+                    }
+                }
+            }
+            if (fullGuide.loading || fullGuide.failed) item("guide") {
+                Text(
+                    if (fullGuide.loading) "Loading your TV guide. More may appear under On TV."
+                    else "Your provider's full guide couldn't be loaded, so only channels you've browsed are searched by programme.",
+                    Modifier.padding(horizontal = 16.dp), color = Muted, style = MaterialTheme.typography.bodySmall,
+                )
+            }
             titles(nav, "Movies", "movies", s.movies)
             titles(nav, "TV shows", "shows", s.shows)
             val loading = loadingChannels || s.movies.loading || s.shows.loading
@@ -241,7 +277,7 @@ fun SearchScreen(nav: Nav) {
                     ActionButton("Try again", { val q = s.query; s.done = null; s.query = ""; s.typed = q; s.query = q })
                 }
             }
-            else if (channels.isEmpty() && s.movies.items.isEmpty() && s.shows.items.isEmpty()) item("none") {
+            else if (channels.isEmpty() && showings.isEmpty() && !fullGuide.loading && s.movies.items.isEmpty() && s.shows.items.isEmpty()) item("none") {
                 Notice("Nothing found", "Try fewer letters or a different spelling.", Modifier.fillMaxWidth())
             }
         }
@@ -271,17 +307,21 @@ private fun ResultRow(title: String, content: androidx.compose.foundation.lazy.L
 
 /** Holding it adds or removes a favourite. */
 @Composable
-private fun ChannelResult(c: Channel, favourite: Boolean, from: String?, onClick: () -> Unit) {
+private fun ChannelResult(
+    c: Channel, favourite: Boolean, from: String?, focusKey: String = "search/ch:${c.id}",
+    /** In place of what is on, for a result found by its programme. */
+    programme: String? = null, onClick: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     val guide = rememberGuide(c)
     val on = guide.firstOrNull { it.isOn(System.currentTimeMillis()) }
-    FocusCard(onClick, Modifier.width(170.dp), focusKey = "search/ch:${c.id}", onLongClick = { menu = true }) {
+    FocusCard(onClick, Modifier.width(170.dp), focusKey = focusKey, onLongClick = { menu = true }) {
         Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             ChannelLogo(c, Modifier.height(48.dp).fillMaxWidth())
             Text(c.cardName, minLines = 2, maxLines = if (c.maker != null) 3 else 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             // Held from the start, so nothing moves when the guide arrives.
-            val line = listOfNotNull(from, on?.title).joinToString("  ")
-            Text(line.ifEmpty { " " }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            val line = programme ?: listOfNotNull(from, on?.title).joinToString("  ")
+            Text(line.ifEmpty { " " }, color = Muted, minLines = if (programme != null) 2 else 1, maxLines = if (programme != null) 2 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         }
     }
     if (menu) ChoiceMenu(c.name, listOf(
