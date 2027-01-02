@@ -1,5 +1,22 @@
 package app.tandem.player.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import java.io.ByteArrayOutputStream
+import coil.imageLoader
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.Image
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.util.Base64
+import android.net.Uri
+import android.graphics.BitmapFactory
+import android.content.Context
+import android.content.ActivityNotFoundException
 import kotlinx.coroutines.delay
 import app.tandem.player.data.UserError
 import app.tandem.player.iptv.imageAddress
@@ -48,12 +65,42 @@ private fun seeThrough(b: Bitmap): Boolean {
     return listOf(b.getPixel(0, 0), b.getPixel(x, 0), b.getPixel(0, y), b.getPixel(x, y)).count { it ushr 24 < 16 } >= 3
 }
 
+/** A picture the person uploaded is kept in the settings as text, so that it syncs with them. */
+private const val UPLOAD = "data:image/png;base64,"
+/** All uploads together stay well inside what one sync can carry. */
+private const val UPLOAD_ROOM = 3_000_000
+
+private fun uploaded(logo: String): Bitmap? = runCatching {
+    val bytes = Base64.decode(logo.removePrefix(UPLOAD), Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+}.getOrNull()
+
+/** The picture at [uri] shrunk to icon size, or null if it isn't a picture. */
+private suspend fun readUpload(context: Context, uri: Uri): String? = withContext(Dispatchers.Default) {
+    val request = ImageRequest.Builder(context).data(uri).size(200).allowHardware(false).build()
+    val full = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: return@withContext null
+    // Smaller still if it is the sort of picture that doesn't pack down well.
+    var out = ByteArray(0)
+    for (side in listOf(200, 128, 96)) {
+        val by = minOf(1f, side.toFloat() / maxOf(full.width, full.height))
+        val small = if (by == 1f) full else Bitmap.createScaledBitmap(full, maxOf(1, (full.width * by).toInt()), maxOf(1, (full.height * by).toInt()), true)
+        out = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        if (out.size <= 60_000) break
+    }
+    UPLOAD + Base64.encodeToString(out, Base64.NO_WRAP)
+}
+
 /**
  * The service's icon, or the one the person picked. Where there's none, or it won't load, one is looked for by
  * name, and shown only if its background is transparent. Failing all that, the first letters of the name.
  */
 @Composable
 fun ChannelLogo(c: Channel, modifier: Modifier) = Box(modifier, Alignment.Center) {
+    val upload = remember(c.logo) { c.logo?.takeIf { it.startsWith(UPLOAD) }?.let(::uploaded) }
+    if (upload != null) {
+        Image(upload.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        return@Box
+    }
     var broken by remember(c.logo) { mutableStateOf(false) }
     val own = c.logo?.takeUnless { broken }
     if (own != null) {
@@ -116,11 +163,23 @@ fun IconDialog(c: Channel, picked: Boolean, onPick: (String?) -> Unit, onClose: 
         onPick(url)
         onClose()
     }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var trouble by remember { mutableStateOf<String?>(null) }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val picture = readUpload(context, uri)
+            val used = graph.store.state.value.playlists.sumOf { p -> p.channelLogos.values.sumOf { if (it.startsWith(UPLOAD)) it.length else 0 } }
+            if (picture == null) trouble = "That file couldn't be read as a picture."
+            else if (used + picture.length > UPLOAD_ROOM) trouble = "There's no room for more uploaded icons. Use the original on some channels, or pick icons from the list."
+            else pick(picture)
+        }
+    }
     AppDialog(
         onDismissRequest = onClose,
         title = { Text("Icon for ${c.name}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
                 Field(query, { query = it }, "Search icons", Modifier.focusRequester(rememberFocus()), onDone = {})
                 if (results.isEmpty()) Text(
                     if (index != null) "No icons found. Try fewer words." else if (tried) "The icon list couldn't be loaded." else "Loading icons…",
@@ -142,6 +201,15 @@ fun IconDialog(c: Channel, picked: Boolean, onPick: (String?) -> Unit, onClose: 
                     )
                     ActionButton("Use this picture", { pick(found) })
                 } else if (link.isNotBlank()) Text(wrong ?: "Looking for the picture…", color = Muted, style = MaterialTheme.typography.bodySmall)
+                ActionButton("Upload a picture", {
+                    trouble = null
+                    try {
+                        chooser.launch("image/*")
+                    } catch (e: ActivityNotFoundException) {
+                        trouble = "This device can't browse for files. Upload it on your phone, and it will sync here."
+                    }
+                })
+                trouble?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
                 if (picked) ActionButton("Use the original", { pick(null) })
             }
         },

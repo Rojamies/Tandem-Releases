@@ -1,5 +1,8 @@
 package app.tandem.player
 
+import coil.decode.SvgDecoder
+import coil.ImageLoaderFactory
+import coil.ImageLoader
 import app.tandem.player.iptv.LogoLibrary
 import java.io.File
 import android.app.Application
@@ -75,7 +78,10 @@ class Graph(app: Application) {
 lateinit var graph: Graph
     private set
 
-class TandemApp : Application() {
+class TandemApp : Application(), ImageLoaderFactory {
+    /** Every picture in the app is loaded by this, so SVG ones work too. */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this).components { add(SvgDecoder.Factory()) }.build()
+
     override fun onCreate() {
         super.onCreate()
         graph = Graph(this)

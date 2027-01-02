@@ -36,7 +36,7 @@ suspend fun imageAddress(text: String): String {
                 val inside = final.queryParameter("imgurl")?.takeIf { LINK.matches(it) }
                 when {
                     inside != null -> null to inside
-                    type?.type == "image" && !type.subtype.startsWith("svg") -> final.toString() to null
+                    type?.type == "image" || final.encodedPath.endsWith(".svg", true) && type?.subtype != "html" -> final.toString() to null
                     type?.subtype == "html" -> null to sharedImage(r.peekBody(1_000_000).string())?.let { final.resolve(it)?.toString() }
                     else -> null to null
                 }
@@ -47,7 +47,7 @@ suspend fun imageAddress(text: String): String {
             throw UserError("That link couldn't be opened.")
         }
         if (found != null) return found
-        link = next ?: throw UserError("No picture was found at that link. SVG pictures aren't supported.")
+        link = next ?: throw UserError("No picture was found at that link.")
     }
     throw UserError("No picture was found at that link.")
 }

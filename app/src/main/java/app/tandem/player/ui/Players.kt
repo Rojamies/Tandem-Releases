@@ -322,7 +322,7 @@ fun LivePlayer(nav: Nav, screen: Screen.LivePlayer, docked: Boolean) {
             delay(if (tried == 0 && again == 0) 250 else 1000)
             if (casting && !youtube) {
                 engine.stop()
-                current().let { Cast.play(CastMedia(it.altUrl ?: it.url, it.name, "Live TV", it.logo, live = true)) }
+                current().let { Cast.play(CastMedia(it.altUrl ?: it.url, it.name, "Live TV", it.logo?.takeIf { l -> l.startsWith("http") && !l.endsWith(".svg", true) }, live = true)) }
             } else load(engine)
         }
     }
