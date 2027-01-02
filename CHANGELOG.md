@@ -2,6 +2,11 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.8.1a (January 2, 2027)
+- Upload your own picture as a channel icon: hold a channel, then Change icon. Uploads are saved and sync to your TVs.
+- SVG pictures now work as channel icons.
+- Update both your phone and your TV so that uploaded icons show on each.
+
 ## 0.8.1 (January 2, 2027)
 - Search finds channels by what's on them, now or in the next 12 hours, under On TV.
 - Channels without an icon get one by name from the [tv-logos](https://github.com/tv-logo/tv-logos) collection, when it has a transparent background. Turn this off under Channel icons in Settings.
