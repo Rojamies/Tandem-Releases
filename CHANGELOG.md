@@ -2,6 +2,12 @@
 
 What changed in each version of Tandem, newest first. Download the latest from [Releases](../../releases/latest).
 
+## 0.8.1 (January 2, 2027)
+- Search finds channels by what's on them, now or in the next 12 hours, under On TV.
+- Channels without an icon get one by name from the [tv-logos](https://github.com/tv-logo/tv-logos) collection, when it has a transparent background. Turn this off under Channel icons in Settings.
+- Hold a channel to change its icon: search the collection or paste an image link, including ones copied from Google. Your picks sync to your TVs.
+- TV: going up to the season list now lands on the season you're watching.
+
 ## 0.8.0: Live TV Overhaul / TV Guide (January 1, 2027)
 
 ### TV guide

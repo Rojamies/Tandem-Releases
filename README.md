@@ -12,7 +12,8 @@ Tandem comes with no channels, streams or stream-finding add-ons. You connect se
 ### Live TV
 - Several IPTV services side by side, through an Xtream Codes login or an M3U link.
 - A cable-style TV guide with a preview of what is playing (phones keep a channel list).
-- Search, favourites, and groups you can hide, rename and sort. Audio and captions choices and a sleep timer.
+- Missing channel icons come from the [tv-logos](https://github.com/tv-logo/tv-logos) collection, or you can pick your own. Logos are trademarks of their owners.
+- Search by channel name or by what is on, favourites, and groups you can hide, rename and sort. Audio and captions choices and a sleep timer.
 - Channel lists refresh by themselves.
 - YouTube livestreams (beta), by link or by channel, in YouTube's own player. Adding channels needs your own
   Google API key.
